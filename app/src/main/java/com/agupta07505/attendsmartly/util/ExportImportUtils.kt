@@ -13,6 +13,7 @@ import com.agupta07505.attendsmartly.data.local.entity.*
 import com.agupta07505.attendsmartly.data.repository.AttendSmartlyRepository
 import com.agupta07505.attendsmartly.domain.calculator.AttendanceCalculator
 import com.agupta07505.attendsmartly.domain.calculator.AutoAttendanceWindowHelper
+import com.agupta07505.attendsmartly.domain.calculator.SubjectReportHelper
 import com.agupta07505.attendsmartly.domain.model.AttendanceStatus
 import com.google.gson.*
 import com.google.gson.stream.JsonReader
@@ -1151,6 +1152,179 @@ object ExportImportUtils {
 
     suspend fun exportAttendanceCsv(context: Context, repository: AttendSmartlyRepository, uri: Uri): Boolean = withContext(Dispatchers.IO) {
         val csv = exportToCsv(repository)
+        writeTextToUri(context, uri, csv)
+    }
+
+    /**
+     * Generates an organized CSV report with summary stats plus a chronological date-by-date
+     * attendance breakdown (Present, Absent, Bunked, Cancelled, Event Attended, Unmarked)
+     * grouped cleanly per subject.
+     */
+    suspend fun exportDetailedReportToCsv(
+        repository: AttendSmartlyRepository,
+        subjectId: Long? = null,
+        trackBySemester: Boolean = false,
+        semesterStartDate: String = "",
+        semesterEndDate: String = ""
+    ): String = withContext(Dispatchers.IO) {
+        val subjects = repository.allSubjects.first()
+        val sessions = repository.allSessions.first()
+        val units = repository.allUnits.first()
+        val events = repository.allEvents.first()
+
+        val reports = SubjectReportHelper.buildSubjectReports(
+            subjects = subjects,
+            sessions = sessions,
+            units = units,
+            events = events,
+            trackBySemester = trackBySemester,
+            semesterStartDate = semesterStartDate,
+            semesterEndDate = semesterEndDate,
+            subjectIdFilter = subjectId,
+            includeArchivedSubjects = false,
+            sortDescending = false
+        )
+
+        val scopeLabel = if (subjectId != null && reports.size == 1) {
+            val sub = reports.first().subject
+            if (sub.code.isNotBlank()) "${sub.name} (${sub.code})" else sub.name
+        } else {
+            "All Subjects"
+        }
+
+        val sb = StringBuilder()
+        sb.append("${csvCell("AttendSmartly - Detailed Subject Attendance Report")}\n")
+        sb.append("${csvCell("Generated On")},${csvCell(DateUtils.todayIso())}\n")
+        sb.append("${csvCell("Scope")},${csvCell(scopeLabel)}\n\n")
+
+        if (reports.isEmpty()) {
+            sb.append("${csvCell("No subjects or attendance records found for the selected filter.")}\n")
+            return@withContext sb.toString()
+        }
+
+        if (reports.size > 1) {
+            sb.append("${csvCell("SUBJECT SUMMARY")}\n")
+            sb.append("Subject Name,Subject Code,Subject Type,Conducted Units,Present Units,Absent Units,Cancelled Units,Event Attended Units,Current Attendance %,Target %,Status\n")
+            for (report in reports) {
+                val sub = report.subject
+                val summary = report.summary
+                sb.append("${csvCell(sub.name)},")
+                sb.append("${csvCell(sub.code)},")
+                sb.append("${csvCell(sub.type)},")
+                sb.append("${summary.totalConductedUnits},")
+                sb.append("${summary.presentUnits},")
+                sb.append("${summary.absentUnits},")
+                sb.append("${summary.cancelledUnits},")
+                sb.append("${summary.eventAttendedUnits},")
+                sb.append("${String.format(Locale.US, "%.2f", summary.percentage)}%,")
+                sb.append("${String.format(Locale.US, "%.0f", sub.targetPercentage)}%,")
+                sb.append("${csvCell(summary.statusMessage)}\n")
+            }
+            sb.append("\n")
+        }
+
+        for (report in reports) {
+            val sub = report.subject
+            val summary = report.summary
+            val subjectHeader = buildString {
+                append("SUBJECT: ${sub.name}")
+                if (sub.code.isNotBlank()) append(" (${sub.code})")
+                append(" [${sub.type}]")
+            }
+            sb.append("${csvCell(subjectHeader)}\n")
+            sb.append(
+                listOf(
+                    csvCell("Summary"),
+                    csvCell("Conducted: ${summary.totalConductedUnits}"),
+                    csvCell("Present: ${summary.presentUnits}"),
+                    csvCell("Absent: ${summary.absentUnits}"),
+                    csvCell("Cancelled: ${summary.cancelledUnits}"),
+                    csvCell("Event Attended: ${summary.eventAttendedUnits}"),
+                    csvCell("Attendance: ${String.format(Locale.US, "%.2f", summary.percentage)}%"),
+                    csvCell("Target: ${String.format(Locale.US, "%.0f", sub.targetPercentage)}%")
+                ).joinToString(",")
+            )
+            sb.append("\n")
+            sb.append("Date,Day,Start Time,End Time,Attendance Status,Unit Breakdown,Present Units,Absent Units,Bunked Units,Cancelled Units,Event Attended Units,Unmarked Units,Event / Notes,Rescheduled Info\n")
+
+            if (report.rows.isEmpty()) {
+                sb.append("${csvCell("No sessions recorded yet")}\n")
+            } else {
+                for (row in report.rows) {
+                    val sess = row.session
+                    val dayName = DateUtils.getDayOfWeekName(DateUtils.getDayOfWeekInt(sess.sessionDate))
+                    val unitBreakdown = row.unitStatuses.mapIndexed { idx, st ->
+                        "Unit ${idx + 1}: ${st.displayLabel}"
+                    }.joinToString(" | ")
+
+                    val eventAndNotes = buildList {
+                        row.matchedEvent?.let { ev ->
+                            val details = listOfNotNull(
+                                "Event: ${ev.title}",
+                                ev.location.takeIf { it.isNotBlank() },
+                                ev.organizer.takeIf { it.isNotBlank() }
+                            ).joinToString(" - ")
+                            add(details)
+                        }
+                        val note = sess.notes.trim()
+                        if (note.isNotBlank() && row.matchedEvent?.let { note == "Event: ${it.title}" } != true) {
+                            add(note)
+                        }
+                    }.joinToString(" | ")
+
+                    val rescheduledInfo = when {
+                        sess.isRescheduled && sess.originalDate != null -> {
+                            "Rescheduled from ${sess.originalDate} ${DateUtils.formatTime(sess.originalTime ?: "")}".trim()
+                        }
+                        sess.rescheduledToDate != null -> {
+                            "Moved to ${sess.rescheduledToDate} ${DateUtils.formatTime(sess.rescheduledToTime ?: "")}".trim()
+                        }
+                        else -> ""
+                    }
+
+                    sb.append(
+                        listOf(
+                            csvCell(sess.sessionDate),
+                            csvCell(dayName),
+                            csvCell(DateUtils.formatTime(sess.startTime)),
+                            csvCell(DateUtils.formatTime(sess.endTime)),
+                            csvCell(row.statusLabel),
+                            csvCell(unitBreakdown),
+                            row.presentUnits.toString(),
+                            row.absentUnits.toString(),
+                            row.bunkedUnits.toString(),
+                            row.cancelledUnits.toString(),
+                            row.eventAttendedUnits.toString(),
+                            row.unmarkedUnits.toString(),
+                            csvCell(eventAndNotes),
+                            csvCell(rescheduledInfo)
+                        ).joinToString(",")
+                    )
+                    sb.append("\n")
+                }
+            }
+            sb.append("\n")
+        }
+
+        sb.toString()
+    }
+
+    suspend fun exportDetailedAttendanceCsv(
+        context: Context,
+        repository: AttendSmartlyRepository,
+        uri: Uri,
+        subjectId: Long? = null,
+        trackBySemester: Boolean = false,
+        semesterStartDate: String = "",
+        semesterEndDate: String = ""
+    ): Boolean = withContext(Dispatchers.IO) {
+        val csv = exportDetailedReportToCsv(
+            repository = repository,
+            subjectId = subjectId,
+            trackBySemester = trackBySemester,
+            semesterStartDate = semesterStartDate,
+            semesterEndDate = semesterEndDate
+        )
         writeTextToUri(context, uri, csv)
     }
 

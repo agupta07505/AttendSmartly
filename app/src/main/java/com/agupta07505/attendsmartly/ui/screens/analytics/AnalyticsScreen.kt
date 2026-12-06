@@ -7,6 +7,9 @@
 
 package com.agupta07505.attendsmartly.ui.screens.analytics
 
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -24,25 +27,60 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.agupta07505.attendsmartly.ui.components.AttendanceDonutChart
 import com.agupta07505.attendsmartly.ui.components.AttendanceProgressCard
+import com.agupta07505.attendsmartly.util.DateUtils
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun AnalyticsScreen(
     viewModel: AnalyticsViewModel,
-    onNavigateToSubjectDetail: (subjectId: Long) -> Unit = {}
+    onNavigateToSubjectDetail: (subjectId: Long) -> Unit = {},
+    onNavigateToDetailedReport: () -> Unit = {}
 ) {
     val state by viewModel.analyticsState.collectAsState()
+    val isExportingCsv by viewModel.isExportingCsv.collectAsState()
+    val context = LocalContext.current
+
+    val exportCsvLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("text/csv")
+    ) { uri ->
+        uri?.let {
+            viewModel.exportDetailedCsv(context, it) { success ->
+                val msg = if (success) "Detailed CSV report exported" else "Failed to export CSV report"
+                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
 
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Attendance Analytics", fontWeight = FontWeight.Bold) }
+                title = { Text("Attendance Analytics", fontWeight = FontWeight.Bold) },
+                actions = {
+                    IconButton(onClick = onNavigateToDetailedReport) {
+                        Icon(
+                            Icons.Default.Description,
+                            contentDescription = "Detailed Subject Report",
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                    TextButton(
+                        onClick = {
+                            exportCsvLauncher.launch("AttendSmartly_Detailed_Report_${DateUtils.todayIso()}.csv")
+                        },
+                        enabled = !isExportingCsv && state.subjectReports.isNotEmpty()
+                    ) {
+                        Icon(Icons.Default.FileDownload, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("CSV", fontWeight = FontWeight.SemiBold)
+                    }
+                }
             )
         }
     ) { innerPadding ->
@@ -165,6 +203,79 @@ fun AnalyticsScreen(
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                 Box(modifier = Modifier.size(10.dp).clip(CircleShape).background(com.agupta07505.attendsmartly.ui.theme.StatusEventAttended))
                                 Text("Event: ${state.overallSummary.eventAttendedUnits}", fontSize = 11.sp)
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Detailed Subject-Wise Report & 1-Click CSV Export Card
+            item {
+                ElevatedCard(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(20.dp)
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(
+                                Icons.Default.TableChart,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Detailed Subject-Wise Report",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = "View every Present, Absent, Cancelled & Event Attended date organized by subject, or export in one click.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+
+                        if (isExportingCsv) {
+                            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Button(
+                                onClick = onNavigateToDetailedReport,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("analytics_view_report_btn")
+                            ) {
+                                Icon(Icons.Default.Description, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("View Report", fontWeight = FontWeight.SemiBold)
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    exportCsvLauncher.launch("AttendSmartly_Detailed_Report_${DateUtils.todayIso()}.csv")
+                                },
+                                enabled = !isExportingCsv && state.subjectReports.isNotEmpty(),
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("analytics_export_csv_btn")
+                            ) {
+                                Icon(Icons.Default.FileDownload, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Export CSV", fontWeight = FontWeight.SemiBold)
                             }
                         }
                     }

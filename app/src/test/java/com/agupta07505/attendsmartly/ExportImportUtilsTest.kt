@@ -207,6 +207,46 @@ class ExportImportUtilsTest {
     }
 
     @Test
+    fun testDetailedSubjectReportCsvExport() = runBlocking {
+        val repo = createInMemoryRepository()
+        val mathId = repo.insertSubject(SubjectEntity(name = "Mathematics", code = "MA101", targetPercentage = 75.0))
+        val csId = repo.insertSubject(SubjectEntity(name = "Operating Systems", code = "CS301", targetPercentage = 80.0))
+
+        repo.createOrUpdateSessionWithUnits(
+            AttendanceSessionEntity(subjectId = mathId, sessionDate = "2026-12-01", startTime = "09:00", endTime = "10:00", expectedUnitCount = 1),
+            listOf(AttendanceUnitEntity(sessionId = 0, unitIndex = 0, status = "PRESENT"))
+        )
+        repo.createOrUpdateSessionWithUnits(
+            AttendanceSessionEntity(subjectId = mathId, sessionDate = "2026-12-02", startTime = "09:00", endTime = "10:00", expectedUnitCount = 1),
+            listOf(AttendanceUnitEntity(sessionId = 0, unitIndex = 0, status = "ABSENT"))
+        )
+        repo.createOrUpdateSessionWithUnits(
+            AttendanceSessionEntity(subjectId = csId, sessionDate = "2026-12-06", startTime = "10:00", endTime = "11:00", expectedUnitCount = 1, notes = "Event: Tech Symposium"),
+            listOf(AttendanceUnitEntity(sessionId = 0, unitIndex = 0, status = "EVENT_ATTENDED"))
+        )
+        repo.insertEventRaw(
+            EventEntity(date = "2026-12-06", title = "Tech Symposium", startTime = "09:30", endTime = "15:00", location = "Auditorium")
+        )
+
+        val fullCsv = ExportImportUtils.exportDetailedReportToCsv(repo)
+        assertTrue(fullCsv.contains("SUBJECT SUMMARY"))
+        assertTrue(fullCsv.contains("SUBJECT: Mathematics (MA101)"))
+        assertTrue(fullCsv.contains("SUBJECT: Operating Systems (CS301)"))
+        assertTrue(fullCsv.contains("\"2026-12-01\""))
+        assertTrue(fullCsv.contains("\"Present\""))
+        assertTrue(fullCsv.contains("\"2026-12-02\""))
+        assertTrue(fullCsv.contains("\"Absent\""))
+        assertTrue(fullCsv.contains("\"2026-12-06\""))
+        assertTrue(fullCsv.contains("\"Event Attended\""))
+        assertTrue(fullCsv.contains("Event: Tech Symposium - Auditorium"))
+
+        // Single-subject export contains only the targeted subject
+        val singleCsv = ExportImportUtils.exportDetailedReportToCsv(repo, subjectId = mathId)
+        assertTrue(singleCsv.contains("SUBJECT: Mathematics (MA101)"))
+        assertTrue(!singleCsv.contains("SUBJECT: Operating Systems"))
+    }
+
+    @Test
     fun testV12BackupWithMissingFieldsAndNullsDeserialization() {
         // Simulating a realistic v1.2 backup JSON where newer fields are missing
         val v12Json = """

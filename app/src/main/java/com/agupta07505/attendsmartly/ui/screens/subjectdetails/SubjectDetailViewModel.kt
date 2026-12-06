@@ -7,6 +7,8 @@
 
 package com.agupta07505.attendsmartly.ui.screens.subjectdetails
 
+import android.content.Context
+import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.agupta07505.attendsmartly.data.local.entity.SubjectEntity
@@ -15,8 +17,11 @@ import com.agupta07505.attendsmartly.data.preferences.UserPreferencesRepository
 import com.agupta07505.attendsmartly.data.repository.AttendSmartlyRepository
 import com.agupta07505.attendsmartly.domain.calculator.AttendanceCalculator
 import com.agupta07505.attendsmartly.domain.calculator.AttendanceSummary
+import com.agupta07505.attendsmartly.domain.calculator.DetailedSessionReportRow
+import com.agupta07505.attendsmartly.domain.calculator.SubjectReportHelper
 import com.agupta07505.attendsmartly.domain.model.AttendanceStatus
 import com.agupta07505.attendsmartly.domain.model.SessionWithUnits
+import com.agupta07505.attendsmartly.util.ExportImportUtils
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
@@ -31,8 +36,41 @@ class SubjectDetailViewModel(
     val userPreferences: StateFlow<UserPreferences> = (preferencesRepository?.userPreferencesFlow ?: flowOf(UserPreferences()))
         .stateIn(viewModelScope, SharingStarted.Eagerly, UserPreferences())
 
+    private val _statusFilter = MutableStateFlow<AttendanceStatus?>(null)
+    val statusFilter: StateFlow<AttendanceStatus?> = _statusFilter.asStateFlow()
+
     val subject: StateFlow<SubjectEntity?> = repository.getSubjectByIdFlow(subjectId)
         .stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    val detailedRows: StateFlow<List<DetailedSessionReportRow>> = combine(
+        subject,
+        repository.getSessionsForSubject(subjectId),
+        repository.getAllUnitsForSubject(subjectId),
+        repository.allEvents,
+        userPreferences
+    ) { sub, sessions, units, events, prefs ->
+        val dummySub = sub ?: SubjectEntity(id = subjectId, name = "")
+        SubjectReportHelper.buildSubjectReports(
+            subjects = listOf(dummySub),
+            sessions = sessions,
+            units = units,
+            events = events,
+            trackBySemester = prefs.trackBySemester,
+            semesterStartDate = prefs.semesterStartDate,
+            semesterEndDate = prefs.semesterEndDate,
+            subjectIdFilter = subjectId,
+            includeArchivedSubjects = true,
+            sortDescending = true
+        ).firstOrNull()?.rows ?: emptyList()
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    val filteredDetailedRows: StateFlow<List<DetailedSessionReportRow>> = combine(
+        detailedRows,
+        _statusFilter
+    ) { rows, filter ->
+        if (filter == null) rows
+        else rows.filter { row -> row.unitStatuses.any { it == filter } }
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     val subjectSessions: StateFlow<List<SessionWithUnits>> = combine(
         repository.getSessionsForSubject(subjectId),
@@ -106,6 +144,26 @@ class SubjectDetailViewModel(
         viewModelScope.launch {
             val (success, message) = repository.markPastAttendanceForSubject(subjectId, count)
             onResult(success, message)
+        }
+    }
+
+    fun selectStatusFilter(status: AttendanceStatus?) {
+        _statusFilter.value = status
+    }
+
+    fun exportSubjectReportCsv(context: Context, uri: Uri, onResult: (Boolean) -> Unit) {
+        val prefs = userPreferences.value
+        viewModelScope.launch {
+            val success = ExportImportUtils.exportDetailedAttendanceCsv(
+                context = context,
+                repository = repository,
+                uri = uri,
+                subjectId = subjectId,
+                trackBySemester = prefs.trackBySemester,
+                semesterStartDate = prefs.semesterStartDate,
+                semesterEndDate = prefs.semesterEndDate
+            )
+            onResult(success)
         }
     }
 }

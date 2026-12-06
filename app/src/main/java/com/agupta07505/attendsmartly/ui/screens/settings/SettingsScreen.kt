@@ -1653,14 +1653,14 @@ fun SettingsScreen(
                                         }
 
                                         OutlinedButton(
-                                            onClick = { exportCsvLauncher.launch("AttendSmartly_attendance.csv") },
+                                            onClick = { exportCsvLauncher.launch("AttendSmartly_detailed_report_${DateUtils.todayIso()}.csv") },
                                             enabled = !isBackupBusy,
                                             modifier = Modifier.fillMaxWidth(),
                                             shape = RoundedCornerShape(12.dp)
                                         ) {
                                             Icon(Icons.Default.TableChart, null, modifier = Modifier.size(18.dp))
                                             Spacer(modifier = Modifier.width(8.dp))
-                                            Text("Export Attendance CSV", fontWeight = FontWeight.SemiBold)
+                                            Text("Export Detailed Report (CSV)", fontWeight = FontWeight.SemiBold)
                                         }
 
                                         HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))

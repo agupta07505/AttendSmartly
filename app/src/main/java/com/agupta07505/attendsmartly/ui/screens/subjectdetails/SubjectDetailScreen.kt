@@ -8,8 +8,11 @@
 package com.agupta07505.attendsmartly.ui.screens.subjectdetails
 
 import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -19,6 +22,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.EventAvailable
+import androidx.compose.material.icons.filled.FileDownload
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -36,6 +40,11 @@ import com.agupta07505.attendsmartly.domain.model.SessionWithUnits
 import com.agupta07505.attendsmartly.ui.components.AttendanceDonutChart
 import com.agupta07505.attendsmartly.ui.components.EditUnitBottomSheet
 import com.agupta07505.attendsmartly.ui.components.UnitBadgeChip
+import com.agupta07505.attendsmartly.ui.theme.StatusAbsent
+import com.agupta07505.attendsmartly.ui.theme.StatusCancelled
+import com.agupta07505.attendsmartly.ui.theme.StatusEventAttended
+import com.agupta07505.attendsmartly.ui.theme.StatusPresent
+import com.agupta07505.attendsmartly.ui.theme.StatusUnmarked
 import com.agupta07505.attendsmartly.util.DateUtils
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -46,13 +55,33 @@ fun SubjectDetailScreen(
 ) {
     val subject by viewModel.subject.collectAsState()
     val summary by viewModel.summary.collectAsState()
-    val sessions by viewModel.subjectSessions.collectAsState()
+    val filteredRows by viewModel.filteredDetailedRows.collectAsState()
+    val statusFilter by viewModel.statusFilter.collectAsState()
 
     val context = LocalContext.current
     var activeEditingSession by remember { mutableStateOf<SessionWithUnits?>(null) }
     var showMarkPastDialog by remember { mutableStateOf(false) }
     var pastClassesInput by remember { mutableStateOf("") }
     var isProcessingPast by remember { mutableStateOf(false) }
+
+    val exportCsvLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("text/csv")
+    ) { uri ->
+        uri?.let {
+            viewModel.exportSubjectReportCsv(context, it) { success ->
+                val msg = if (success) "Subject CSV report saved" else "Failed to export subject CSV"
+                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    fun launchSubjectCsvExport() {
+        val safeName = (subject?.name ?: "Subject")
+            .replace(Regex("[^A-Za-z0-9_-]+"), "_")
+            .trim('_')
+            .ifBlank { "Subject" }
+        exportCsvLauncher.launch("AttendSmartly_${safeName}_${DateUtils.todayIso()}.csv")
+    }
 
     Scaffold(
         topBar = {
@@ -64,6 +93,13 @@ fun SubjectDetailScreen(
                     }
                 },
                 actions = {
+                    IconButton(onClick = { launchSubjectCsvExport() }) {
+                        Icon(
+                            imageVector = Icons.Default.FileDownload,
+                            contentDescription = "Export Subject CSV",
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                    }
                     IconButton(onClick = { showMarkPastDialog = true }) {
                         Icon(
                             imageVector = Icons.Default.EventAvailable,
@@ -236,18 +272,57 @@ fun SubjectDetailScreen(
                 }
 
                 item {
-                    Text(
-                        text = "Attendance History",
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier.padding(top = 8.dp)
-                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 8.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Date-Wise Attendance Log",
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold
+                        )
+                        TextButton(onClick = { launchSubjectCsvExport() }) {
+                            Icon(Icons.Default.FileDownload, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Export CSV", fontWeight = FontWeight.SemiBold)
+                        }
+                    }
                 }
 
-                if (sessions.isEmpty()) {
+                item {
+                    LazyRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        item {
+                            FilterChip(
+                                selected = statusFilter == null,
+                                onClick = { viewModel.selectStatusFilter(null) },
+                                label = { Text("All") }
+                            )
+                        }
+                        items(AttendanceStatus.entries) { status ->
+                            FilterChip(
+                                selected = statusFilter == status,
+                                onClick = {
+                                    viewModel.selectStatusFilter(if (statusFilter == status) null else status)
+                                },
+                                label = { Text(status.displayLabel) }
+                            )
+                        }
+                    }
+                }
+
+                if (filteredRows.isEmpty()) {
                     item {
                         Text(
-                            text = "No attendance sessions recorded yet.",
+                            text = if (statusFilter != null) {
+                                "No dates found with status '${statusFilter!!.displayLabel}'."
+                            } else {
+                                "No attendance sessions recorded yet."
+                            },
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(vertical = 16.dp)
@@ -255,11 +330,19 @@ fun SubjectDetailScreen(
                     }
                 } else {
                     itemsIndexed(
-                        items = sessions,
-                        key = { index, sessionWithUnits -> "${sessionWithUnits.session.id}_$index" }
-                    ) { _, sessionWithUnits ->
-                        val sess = sessionWithUnits.session
-                        val units = sessionWithUnits.units
+                        items = filteredRows,
+                        key = { index, row -> "${row.session.id}_$index" }
+                    ) { _, row ->
+                        val sess = row.session
+                        val units = row.units
+                        val sessionWithUnits = SessionWithUnits(session = sess, units = units)
+                        val rowStatusColor = when (row.primaryStatus) {
+                            AttendanceStatus.PRESENT -> StatusPresent
+                            AttendanceStatus.ABSENT, AttendanceStatus.BUNKED -> StatusAbsent
+                            AttendanceStatus.CANCELLED -> StatusCancelled
+                            AttendanceStatus.EVENT_ATTENDED -> StatusEventAttended
+                            AttendanceStatus.UNMARKED -> StatusUnmarked
+                        }
 
                         Card(
                             modifier = Modifier.fillMaxWidth(),
@@ -272,7 +355,10 @@ fun SubjectDetailScreen(
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Column(
+                                    modifier = Modifier.weight(1f).padding(end = 6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -282,6 +368,19 @@ fun SubjectDetailScreen(
                                             fontWeight = FontWeight.Bold,
                                             fontSize = 15.sp
                                         )
+                                        Surface(
+                                            shape = RoundedCornerShape(6.dp),
+                                            color = rowStatusColor.copy(alpha = 0.14f)
+                                        ) {
+                                            Text(
+                                                text = row.statusLabel,
+                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 10.sp,
+                                                color = rowStatusColor
+                                            )
+                                        }
                                         if (sess.isRescheduled) {
                                             Surface(
                                                 shape = RoundedCornerShape(6.dp),
@@ -303,6 +402,21 @@ fun SubjectDetailScreen(
                                         fontSize = 12.sp,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
+                                    row.matchedEvent?.let { ev ->
+                                        Text(
+                                            text = "Event: ${ev.title}${if (ev.location.isNotBlank()) " • ${ev.location}" else ""}",
+                                            fontSize = 11.sp,
+                                            color = StatusEventAttended,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                    }
+                                    if (sess.notes.isNotBlank() && row.matchedEvent?.let { sess.notes == "Event: ${it.title}" } != true) {
+                                        Text(
+                                            text = sess.notes,
+                                            fontSize = 11.sp,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
                                     if (sess.isRescheduled && sess.originalDate != null) {
                                         Text(
                                             text = "Moved from ${DateUtils.formatDateToHuman(sess.originalDate)} (${DateUtils.formatTime(sess.originalTime ?: "")})${if (sess.rescheduledReason.isNotBlank()) " • ${sess.rescheduledReason}" else ""}",

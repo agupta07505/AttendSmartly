@@ -160,10 +160,18 @@ class SettingsViewModel(
     }
 
     fun exportCsv(context: Context, uri: Uri, onResult: (Boolean) -> Unit) {
+        val prefs = userPreferences.value
         viewModelScope.launch {
             _isBackupBusy.value = true
             try {
-                val success = ExportImportUtils.exportAttendanceCsv(context, repository, uri)
+                val success = ExportImportUtils.exportDetailedAttendanceCsv(
+                    context = context,
+                    repository = repository,
+                    uri = uri,
+                    trackBySemester = prefs.trackBySemester,
+                    semesterStartDate = prefs.semesterStartDate,
+                    semesterEndDate = prefs.semesterEndDate
+                )
                 onResult(success)
             } finally {
                 _isBackupBusy.value = false

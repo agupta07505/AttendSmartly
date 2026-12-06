@@ -24,6 +24,7 @@ import androidx.navigation.navArgument
 import com.agupta07505.attendsmartly.data.preferences.UserPreferences
 import com.agupta07505.attendsmartly.ui.screens.analytics.AnalyticsScreen
 import com.agupta07505.attendsmartly.ui.screens.analytics.AnalyticsViewModel
+import com.agupta07505.attendsmartly.ui.screens.analytics.DetailedReportScreen
 import com.agupta07505.attendsmartly.ui.screens.history.AttendanceHistoryScreen
 import com.agupta07505.attendsmartly.ui.screens.history.HistoryViewModel
 import com.agupta07505.attendsmartly.ui.screens.home.HomeScreen
@@ -204,7 +205,18 @@ fun NavGraph(
                     viewModel = analyticsVm,
                     onNavigateToSubjectDetail = { subId ->
                         navController.navigate(Screen.SubjectDetail.createRoute(subId))
+                    },
+                    onNavigateToDetailedReport = {
+                        navController.navigate(Screen.DetailedReport.route)
                     }
+                )
+            }
+
+            composable(Screen.DetailedReport.route) {
+                val analyticsVm: AnalyticsViewModel = getViewModel { app -> AnalyticsViewModel(app.repository, app.userPreferencesRepository) }
+                DetailedReportScreen(
+                    viewModel = analyticsVm,
+                    onNavigateBack = { navController.popBackStack() }
                 )
             }
 

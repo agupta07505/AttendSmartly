@@ -7,6 +7,8 @@
 
 package com.agupta07505.attendsmartly.ui.screens.analytics
 
+import android.content.Context
+import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.agupta07505.attendsmartly.data.local.entity.SubjectEntity
@@ -15,14 +17,19 @@ import com.agupta07505.attendsmartly.data.preferences.UserPreferencesRepository
 import com.agupta07505.attendsmartly.data.repository.AttendSmartlyRepository
 import com.agupta07505.attendsmartly.domain.calculator.AttendanceCalculator
 import com.agupta07505.attendsmartly.domain.calculator.AttendanceSummary
+import com.agupta07505.attendsmartly.domain.calculator.SubjectDetailedReport
+import com.agupta07505.attendsmartly.domain.calculator.SubjectReportHelper
 import com.agupta07505.attendsmartly.domain.model.AttendanceStatus
 import com.agupta07505.attendsmartly.ui.screens.subjects.SubjectWithSummary
+import com.agupta07505.attendsmartly.util.ExportImportUtils
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.*
+import kotlinx.coroutines.launch
 
 data class AnalyticsState(
     val overallSummary: AttendanceSummary,
     val subjectSummaries: List<SubjectWithSummary>,
+    val subjectReports: List<SubjectDetailedReport>,
     val subjectsBelowTarget: List<SubjectWithSummary>,
     val subjectsNearTarget: List<SubjectWithSummary>,
     val totalSafeBunksAcrossAllSubjects: Int,
@@ -39,12 +46,16 @@ class AnalyticsViewModel(
     val userPreferences: StateFlow<UserPreferences> = preferencesRepository.userPreferencesFlow
         .stateIn(viewModelScope, SharingStarted.Eagerly, UserPreferences())
 
+    private val _isExportingCsv = MutableStateFlow(false)
+    val isExportingCsv: StateFlow<Boolean> = _isExportingCsv.asStateFlow()
+
     val analyticsState: StateFlow<AnalyticsState> = combine(
         repository.activeSubjects,
         repository.allSessions,
         repository.allUnits,
+        repository.allEvents,
         userPreferences
-    ) { subjects, sessions, units, prefs ->
+    ) { subjects, sessions, units, events, prefs ->
         val validSessions = if (prefs.trackBySemester && (prefs.semesterStartDate.isNotBlank() || prefs.semesterEndDate.isNotBlank())) {
             sessions.filter { session ->
                 val afterStart = prefs.semesterStartDate.isBlank() || session.sessionDate >= prefs.semesterStartDate
@@ -83,9 +94,22 @@ class AnalyticsViewModel(
         val totalBunks = subjectSummaries.sumOf { it.summary.safeBunks }
         val sortedByPct = subjectSummaries.filter { it.summary.totalConductedUnits > 0 }.sortedByDescending { it.summary.percentage }
 
+        val subjectReports = SubjectReportHelper.buildSubjectReports(
+            subjects = subjects,
+            sessions = sessions,
+            units = units,
+            events = events,
+            trackBySemester = prefs.trackBySemester,
+            semesterStartDate = prefs.semesterStartDate,
+            semesterEndDate = prefs.semesterEndDate,
+            includeArchivedSubjects = true,
+            sortDescending = true
+        )
+
         AnalyticsState(
             overallSummary = overallSummary,
             subjectSummaries = subjectSummaries,
+            subjectReports = subjectReports,
             subjectsBelowTarget = belowTarget,
             subjectsNearTarget = nearTarget,
             totalSafeBunksAcrossAllSubjects = totalBunks,
@@ -98,6 +122,7 @@ class AnalyticsViewModel(
         AnalyticsState(
             overallSummary = AttendanceCalculator.calculate(emptyList()),
             subjectSummaries = emptyList(),
+            subjectReports = emptyList(),
             subjectsBelowTarget = emptyList(),
             subjectsNearTarget = emptyList(),
             totalSafeBunksAcrossAllSubjects = 0,
@@ -105,4 +130,30 @@ class AnalyticsViewModel(
             lowestSubject = null
         )
     )
+
+    fun exportDetailedCsv(
+        context: Context,
+        uri: Uri,
+        subjectId: Long? = null,
+        onResult: (Boolean) -> Unit
+    ) {
+        val prefs = userPreferences.value
+        viewModelScope.launch {
+            _isExportingCsv.value = true
+            try {
+                val success = ExportImportUtils.exportDetailedAttendanceCsv(
+                    context = context,
+                    repository = repository,
+                    uri = uri,
+                    subjectId = subjectId,
+                    trackBySemester = prefs.trackBySemester,
+                    semesterStartDate = prefs.semesterStartDate,
+                    semesterEndDate = prefs.semesterEndDate
+                )
+                onResult(success)
+            } finally {
+                _isExportingCsv.value = false
+            }
+        }
+    }
 }
