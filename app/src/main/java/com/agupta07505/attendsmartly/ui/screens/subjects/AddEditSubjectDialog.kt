@@ -407,7 +407,7 @@ fun AddEditSubjectDialog(
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = "Auto-mark attendance as Present when you are at the classroom for 5 minutes during class time.",
+                            text = "Auto-mark attendance as Present when you stay in the classroom during your configured check-in window.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )

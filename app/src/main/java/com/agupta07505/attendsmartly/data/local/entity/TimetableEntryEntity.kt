@@ -43,6 +43,9 @@ data class TimetableEntryEntity(
     val latitude: Double? = null,
     val longitude: Double? = null,
     val locationRadiusMeters: Int = 50,
+    val autoMarkWindowStart: String? = null, // Optional HH:mm check-in window start within class
+    val autoMarkWindowEnd: String? = null,   // Optional HH:mm check-in window end within class
+    val autoMarkRequiredMinutes: Int? = null, // Optional required dwell minutes inside window
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis()
 )

@@ -78,6 +78,12 @@ class SettingsViewModel(
         }
     }
 
+    fun updateAutoAttendanceBatteryMode(mode: String) {
+        viewModelScope.launch {
+            preferencesRepository.updateAutoAttendanceBatteryMode(mode)
+        }
+    }
+
     fun updateTrackBySemester(enabled: Boolean) {
         viewModelScope.launch {
             preferencesRepository.updateTrackBySemester(enabled)
@@ -120,24 +126,42 @@ class SettingsViewModel(
         }
     }
 
+    private val _isBackupBusy = kotlinx.coroutines.flow.MutableStateFlow(false)
+    val isBackupBusy: StateFlow<Boolean> = _isBackupBusy.asStateFlow()
+
     fun exportBackup(context: Context, uri: Uri, onResult: (Boolean) -> Unit) {
         viewModelScope.launch {
-            val success = ExportImportUtils.exportDataToJson(context, repository, uri)
-            onResult(success)
+            _isBackupBusy.value = true
+            try {
+                val success = ExportImportUtils.exportDataToJson(context, repository, uri)
+                onResult(success)
+            } finally {
+                _isBackupBusy.value = false
+            }
         }
     }
 
     fun importBackup(context: Context, uri: Uri, onResult: (Boolean, String) -> Unit) {
         viewModelScope.launch {
-            val (success, message) = ExportImportUtils.importDataFromJson(context, repository, uri)
-            onResult(success, message)
+            _isBackupBusy.value = true
+            try {
+                val (success, message) = ExportImportUtils.importDataFromJson(context, repository, uri)
+                onResult(success, message)
+            } finally {
+                _isBackupBusy.value = false
+            }
         }
     }
 
     fun exportCsv(context: Context, uri: Uri, onResult: (Boolean) -> Unit) {
         viewModelScope.launch {
-            val success = ExportImportUtils.exportAttendanceCsv(context, repository, uri)
-            onResult(success)
+            _isBackupBusy.value = true
+            try {
+                val success = ExportImportUtils.exportAttendanceCsv(context, repository, uri)
+                onResult(success)
+            } finally {
+                _isBackupBusy.value = false
+            }
         }
     }
 

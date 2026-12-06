@@ -16,6 +16,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -337,7 +338,10 @@ fun TimetableScreen(
                         }
                     }
 
-                    items(entriesForSelectedDay) { item ->
+                    itemsIndexed(
+                        items = entriesForSelectedDay,
+                        key = { index, item -> "${item.entry.id}_$index" }
+                    ) { _, item ->
                         val subjectColor = Color(item.subject.colorValue.toInt())
                         val durationMins = DateUtils.calculateDurationMinutes(item.entry.startTime, item.entry.endTime)
 
@@ -380,6 +384,15 @@ fun TimetableScreen(
                                         fontSize = 12.sp,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
+                                    if (!item.entry.autoMarkWindowStart.isNullOrBlank() && !item.entry.autoMarkWindowEnd.isNullOrBlank()) {
+                                        val reqText = item.entry.autoMarkRequiredMinutes?.let { " (${it}m)" } ?: ""
+                                        Text(
+                                            text = "📍 Auto-check: ${DateUtils.formatTime(item.entry.autoMarkWindowStart)} – ${DateUtils.formatTime(item.entry.autoMarkWindowEnd)}$reqText",
+                                            fontSize = 11.sp,
+                                            color = MaterialTheme.colorScheme.primary,
+                                            fontWeight = FontWeight.Medium
+                                        )
+                                    }
                                 }
 
                                 Row {

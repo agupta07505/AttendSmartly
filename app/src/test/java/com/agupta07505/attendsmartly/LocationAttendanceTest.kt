@@ -10,12 +10,16 @@ package com.agupta07505.attendsmartly
 import com.agupta07505.attendsmartly.data.local.entity.SubjectEntity
 import com.agupta07505.attendsmartly.data.local.entity.TimetableEntryEntity
 import com.agupta07505.attendsmartly.data.preferences.UserPreferences
+import com.agupta07505.attendsmartly.domain.calculator.AutoAttendanceWindowHelper
+import com.agupta07505.attendsmartly.domain.calculator.AutoAttendanceWindowMode
 import com.agupta07505.attendsmartly.notification.NotificationHelper
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.time.LocalTime
 
 class LocationAttendanceTest {
 
@@ -126,11 +130,112 @@ class LocationAttendanceTest {
         assertTrue("Auto-attendance should be enabled by default", prefs.autoAttendanceEnabled)
         assertEquals(5, prefs.autoAttendanceDwellMinutes)
         assertEquals(50, prefs.autoAttendanceRadiusMeters)
+        assertEquals("ADAPTIVE", prefs.autoAttendanceBatteryMode)
     }
 
     @Test
     fun testNotificationChannelConstants() {
         assertEquals("AttendSmartly_auto_attendance", NotificationHelper.CHANNEL_AUTO_ATTENDANCE_ID)
         assertEquals("Auto-Attendance Alerts", NotificationHelper.CHANNEL_AUTO_ATTENDANCE_NAME)
+    }
+
+    @Test
+    fun testSpecificMidClassWindowEnforcement() {
+        // Class 09:00-11:00, student requires 10 mins specifically from 10:00 to 10:10
+        val entry = TimetableEntryEntity(
+            id = 1,
+            subjectId = 1,
+            dayOfWeek = 1,
+            startTime = "09:00",
+            endTime = "11:00",
+            autoMarkWindowStart = "10:00",
+            autoMarkWindowEnd = "10:10",
+            autoMarkRequiredMinutes = 10
+        )
+
+        val resolved = AutoAttendanceWindowHelper.resolveCheckWindow(entry, defaultDwellMinutes = 5)
+        assertNotNull(resolved)
+        resolved!!
+        assertTrue(resolved.hasCustomWindow)
+        assertEquals("10:00", resolved.windowStart)
+        assertEquals("10:10", resolved.windowEnd)
+        assertEquals(10, resolved.requiredMinutes)
+
+        // Outside the 10:00-10:10 window (even though inside 09:00-11:00 class hours) -> must NOT check
+        assertFalse(AutoAttendanceWindowHelper.isTimeWithinCheckWindow(LocalTime.of(9, 30), resolved, false))
+        assertFalse(AutoAttendanceWindowHelper.isTimeWithinCheckWindow(LocalTime.of(9, 59), resolved, false))
+        assertFalse(AutoAttendanceWindowHelper.isTimeWithinCheckWindow(LocalTime.of(10, 11), resolved, false))
+
+        // Inside 10:00-10:10 window -> MUST check
+        assertTrue(AutoAttendanceWindowHelper.isTimeWithinCheckWindow(LocalTime.of(10, 0), resolved, false))
+        assertTrue(AutoAttendanceWindowHelper.isTimeWithinCheckWindow(LocalTime.of(10, 5), resolved, false))
+        assertTrue(AutoAttendanceWindowHelper.isTimeWithinCheckWindow(LocalTime.of(10, 10), resolved, false))
+
+        // Small grace only applies if student already started dwelling inside the window
+        assertTrue(AutoAttendanceWindowHelper.isTimeWithinCheckWindow(LocalTime.of(10, 10, 45), resolved, true))
+        assertFalse(AutoAttendanceWindowHelper.isTimeWithinCheckWindow(LocalTime.of(10, 12, 0), resolved, true))
+    }
+
+    @Test
+    fun testMidClassPresetCalculation() {
+        val (start, end) = AutoAttendanceWindowHelper.computePresetWindow(
+            classStart = "09:00",
+            classEnd = "11:00",
+            mode = AutoAttendanceWindowMode.MID_CLASS,
+            durationMinutes = 10
+        )
+        assertEquals("09:55", start)
+        assertEquals("10:05", end)
+    }
+
+    @Test
+    fun testInvalidCustomWindowFallsBackToFullClass() {
+        val entry = TimetableEntryEntity(
+            id = 2,
+            subjectId = 1,
+            dayOfWeek = 1,
+            startTime = "09:00",
+            endTime = "11:00",
+            autoMarkWindowStart = "12:00", // outside class
+            autoMarkWindowEnd = "12:10",
+            autoMarkRequiredMinutes = 10
+        )
+        val resolved = AutoAttendanceWindowHelper.resolveCheckWindow(entry, defaultDwellMinutes = 5)
+        assertNotNull(resolved)
+        assertFalse(resolved!!.hasCustomWindow)
+        assertEquals("09:00", resolved.windowStart)
+        assertEquals("11:00", resolved.windowEnd)
+    }
+
+    @Test
+    fun testNextCheckDelayStopsWhenInsufficientTimeLeft() {
+        val now = 1_000_000L
+        val windowEnd = now + 2 * 60_000L // only 2 minutes left
+        val required10Min = 10 * 60_000L
+
+        val delay = AutoAttendanceWindowHelper.computeNextCheckDelayMillis(
+            nowMillis = now,
+            windowEndMillis = windowEnd,
+            firstSeenMillis = null,
+            effectiveRequiredMillis = required10Min
+        )
+        assertNull("Should stop polling when remaining window cannot satisfy dwell duration", delay)
+    }
+
+    @Test
+    fun testNextCheckDelaySchedulesMidpointForLongDwell() {
+        val firstSeen = 1_000_000L
+        val required10Min = 10 * 60_000L
+        val windowEnd = firstSeen + 10 * 60_000L
+
+        val delay = AutoAttendanceWindowHelper.computeNextCheckDelayMillis(
+            nowMillis = firstSeen,
+            windowEndMillis = windowEnd,
+            firstSeenMillis = firstSeen,
+            effectiveRequiredMillis = required10Min
+        )
+        assertNotNull(delay)
+        // Midpoint is 5 min (300,000 ms) + 2,000 ms buffer
+        assertTrue("Expected midpoint delay around 5m, got $delay", delay!! in 295_000L..310_000L)
     }
 }

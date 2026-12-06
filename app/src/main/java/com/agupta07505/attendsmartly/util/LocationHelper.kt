@@ -19,10 +19,14 @@ import com.google.android.gms.location.LocationServices
 import com.google.android.gms.location.Priority
 import com.google.android.gms.tasks.CancellationTokenSource
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.Locale
 import kotlin.coroutines.resume
 
 object LocationHelper {
+
+    private const val LOCATION_REQUEST_TIMEOUT_MS = 10_000L
+    private const val ADAPTIVE_CAMPUS_GPS_ESCALATION_BUFFER_METERS = 250f
 
     fun hasFineLocationPermission(context: Context): Boolean {
         return ContextCompat.checkSelfPermission(
@@ -90,68 +94,160 @@ object LocationHelper {
         }
     }
 
+    /**
+     * Used by interactive UI pickers to obtain an accurate fresh location fix.
+     */
     @SuppressLint("MissingPermission")
     suspend fun getCurrentLocation(context: Context): Location? {
         if (!hasLocationPermission(context)) return null
+        val priority = if (hasFineLocationPermission(context)) {
+            Priority.PRIORITY_HIGH_ACCURACY
+        } else {
+            Priority.PRIORITY_BALANCED_POWER_ACCURACY
+        }
+        return fetchSingleLocation(context, priority)
+            ?: getLastKnownLocationFromAnyProvider(context, maxAgeMillis = 5 * 60_000L)
+    }
 
-        return suspendCancellableCoroutine { continuation ->
-            try {
-                if (!isGooglePlayServicesAvailable(context)) {
-                    val fallbackLoc = getLocationFromManager(context)
-                    if (continuation.isActive) continuation.resume(fallbackLoc)
-                    return@suspendCancellableCoroutine
-                }
+    /**
+     * Battery-aware location fetch for auto-attendance checks:
+     * 1. Reuses a fresh cached fix (<= 45s old) with adequate accuracy to avoid radio wakeups.
+     * 2. In ADAPTIVE mode, checks low-power Wi-Fi/cell first; only wakes high-power GPS when near target.
+     * 3. In POWER_SAVER mode, never requests high-power GPS.
+     */
+    @SuppressLint("MissingPermission")
+    suspend fun getLocationForAutoAttendance(
+        context: Context,
+        batteryMode: String = "ADAPTIVE",
+        targetLat: Double? = null,
+        targetLng: Double? = null,
+        targetRadiusMeters: Int = 50
+    ): Location? {
+        if (!hasLocationPermission(context)) return null
 
-                val priority = if (hasFineLocationPermission(context)) {
-                    Priority.PRIORITY_HIGH_ACCURACY
-                } else {
-                    Priority.PRIORITY_BALANCED_POWER_ACCURACY
-                }
+        val maxAcceptableAccuracy = maxOf(targetRadiusMeters * 1.5f, 100f)
+        val freshCacheMaxAge = if (batteryMode == "HIGH_ACCURACY") 15_000L else 45_000L
+        val cached = getLastKnownLocationFromAnyProvider(
+            context = context,
+            maxAgeMillis = freshCacheMaxAge,
+            maxAccuracyMeters = maxAcceptableAccuracy
+        )
+        if (cached != null) return cached
 
-                val fusedClient = LocationServices.getFusedLocationProviderClient(context)
-                val cts = CancellationTokenSource()
+        if (batteryMode == "HIGH_ACCURACY" && hasFineLocationPermission(context)) {
+            return fetchSingleLocation(context, Priority.PRIORITY_HIGH_ACCURACY)
+                ?: getLastKnownLocationFromAnyProvider(context, maxAgeMillis = 2 * 60_000L)
+        }
 
-                continuation.invokeOnCancellation {
-                    try { cts.cancel() } catch (_: Throwable) {}
-                }
+        // Low-power balanced check (Wi-Fi / cell towers)
+        val balancedLoc = fetchSingleLocation(context, Priority.PRIORITY_BALANCED_POWER_ACCURACY)
+        if (batteryMode == "POWER_SAVER" || !hasFineLocationPermission(context)) {
+            return balancedLoc ?: getLastKnownLocationFromAnyProvider(context, maxAgeMillis = 3 * 60_000L)
+        }
 
-                fusedClient.getCurrentLocation(priority, cts.token)
-                    .addOnSuccessListener { location ->
-                        if (location != null) {
-                            if (continuation.isActive) continuation.resume(location)
-                        } else {
-                            try {
-                                fusedClient.lastLocation
-                                    .addOnSuccessListener { lastLoc ->
-                                        val resolved = lastLoc ?: getLocationFromManager(context)
-                                        if (continuation.isActive) continuation.resume(resolved)
-                                    }
-                                    .addOnFailureListener {
-                                        val fallbackLoc = getLocationFromManager(context)
-                                        if (continuation.isActive) continuation.resume(fallbackLoc)
-                                    }
-                            } catch (_: Throwable) {
-                                val fallbackLoc = getLocationFromManager(context)
-                                if (continuation.isActive) continuation.resume(fallbackLoc)
-                            }
-                        }
-                    }
-                    .addOnFailureListener {
-                        val fallbackLoc = getLocationFromManager(context)
-                        if (continuation.isActive) continuation.resume(fallbackLoc)
-                    }
-            } catch (_: Throwable) {
-                val fallbackLoc = getLocationFromManager(context)
-                if (continuation.isActive) continuation.resume(fallbackLoc)
+        // In ADAPTIVE mode: if balanced location is clearly far from campus or already definitively inside,
+        // skip high-power GPS completely to save battery.
+        if (balancedLoc != null && targetLat != null && targetLng != null) {
+            val distance = distanceMeters(balancedLoc.latitude, balancedLoc.longitude, targetLat, targetLng)
+            val definitelyInside = distance <= targetRadiusMeters && balancedLoc.accuracy <= maxOf(targetRadiusMeters.toFloat(), 65f)
+            val clearlyFarOutside = distance > (targetRadiusMeters + balancedLoc.accuracy + ADAPTIVE_CAMPUS_GPS_ESCALATION_BUFFER_METERS)
+            if (definitelyInside || clearlyFarOutside) {
+                return balancedLoc
             }
         }
+
+        // Escalate to GPS only when student is near the classroom radius or balanced fix was unavailable/ambiguous
+        return fetchSingleLocation(context, Priority.PRIORITY_HIGH_ACCURACY)
+            ?: balancedLoc
+            ?: getLastKnownLocationFromAnyProvider(context, maxAgeMillis = 2 * 60_000L)
+    }
+
+    @SuppressLint("MissingPermission")
+    private suspend fun fetchSingleLocation(context: Context, priority: Int): Location? {
+        if (!isGooglePlayServicesAvailable(context)) {
+            return getLocationFromManager(context)
+        }
+        val cts = CancellationTokenSource()
+        return try {
+            withTimeoutOrNull(LOCATION_REQUEST_TIMEOUT_MS) {
+                suspendCancellableCoroutine { continuation ->
+                    try {
+                        val fusedClient = LocationServices.getFusedLocationProviderClient(context)
+                        continuation.invokeOnCancellation {
+                            try { cts.cancel() } catch (_: Throwable) {}
+                        }
+                        fusedClient.getCurrentLocation(priority, cts.token)
+                            .addOnSuccessListener { location ->
+                                if (continuation.isActive) continuation.resume(location)
+                            }
+                            .addOnFailureListener {
+                                if (continuation.isActive) continuation.resume(null)
+                            }
+                    } catch (_: Throwable) {
+                        if (continuation.isActive) continuation.resume(null)
+                    }
+                }
+            }
+        } catch (_: Throwable) {
+            null
+        } finally {
+            try { cts.cancel() } catch (_: Throwable) {}
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private suspend fun getLastKnownLocationFromAnyProvider(
+        context: Context,
+        maxAgeMillis: Long,
+        maxAccuracyMeters: Float? = null
+    ): Location? {
+        val now = System.currentTimeMillis()
+        var best: Location? = null
+
+        if (isGooglePlayServicesAvailable(context)) {
+            val fusedLast = withTimeoutOrNull(2_000L) {
+                suspendCancellableCoroutine<Location?> { cont ->
+                    try {
+                        LocationServices.getFusedLocationProviderClient(context).lastLocation
+                            .addOnSuccessListener { loc -> if (cont.isActive) cont.resume(loc) }
+                            .addOnFailureListener { if (cont.isActive) cont.resume(null) }
+                    } catch (_: Throwable) {
+                        if (cont.isActive) cont.resume(null)
+                    }
+                }
+            }
+            if (isLocationAcceptable(fusedLast, now, maxAgeMillis, maxAccuracyMeters)) {
+                best = fusedLast
+            }
+        }
+
+        val lmLoc = getLocationFromManager(context)
+        if (isLocationAcceptable(lmLoc, now, maxAgeMillis, maxAccuracyMeters)) {
+            if (best == null || (lmLoc != null && lmLoc.accuracy < best.accuracy)) {
+                best = lmLoc
+            }
+        }
+        return best
+    }
+
+    private fun isLocationAcceptable(
+        location: Location?,
+        nowMillis: Long,
+        maxAgeMillis: Long,
+        maxAccuracyMeters: Float?
+    ): Boolean {
+        if (location == null) return false
+        val age = nowMillis - location.time
+        if (age < 0 || age > maxAgeMillis) return false
+        if (maxAccuracyMeters != null && location.accuracy > maxAccuracyMeters) return false
+        return true
     }
 
     @SuppressLint("MissingPermission")
     private fun getLocationFromManager(context: Context): Location? {
         if (!hasLocationPermission(context)) return null
         val lm = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager ?: return null
-        val providers = lm.getProviders(true)
+        val providers = try { lm.getProviders(true) } catch (_: Exception) { emptyList() }
         var bestLocation: Location? = null
         for (provider in providers) {
             try {

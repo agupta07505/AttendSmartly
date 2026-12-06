@@ -12,12 +12,21 @@ import android.net.Uri
 import com.agupta07505.attendsmartly.data.local.entity.*
 import com.agupta07505.attendsmartly.data.repository.AttendSmartlyRepository
 import com.agupta07505.attendsmartly.domain.calculator.AttendanceCalculator
+import com.agupta07505.attendsmartly.domain.calculator.AutoAttendanceWindowHelper
 import com.agupta07505.attendsmartly.domain.model.AttendanceStatus
 import com.google.gson.*
+import com.google.gson.stream.JsonReader
+import com.google.gson.stream.JsonToken
+import com.google.gson.stream.JsonWriter
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withContext
 import java.io.BufferedReader
 import java.io.InputStreamReader
+import java.io.StringReader
+import java.nio.charset.StandardCharsets
 import java.time.LocalDate
+import java.util.Locale
 
 data class AttendSmartlyBackup(
     val version: Int = 1,
@@ -38,29 +47,221 @@ data class TimetableSharePackage(
 
 object ExportImportUtils {
 
+    private const val DEFAULT_SUBJECT_COLOR = 0xFF2196F3L
+    private const val MAX_UNITS_PER_SESSION = 24
+
     private val gson: Gson = GsonBuilder()
         .setLenient()
         .setPrettyPrinting()
         .serializeNulls()
         .create()
 
+    /**
+     * Resilient Gson instance for imports so legacy, null, numeric-boolean,
+     * stringified-number, or hex-color JSON fields never throw or drop rows.
+     */
+    private val importGson: Gson = buildResilientImportGson()
+
+    private fun buildResilientImportGson(): Gson {
+        val booleanPrimitiveAdapter = object : TypeAdapter<Boolean>() {
+            override fun write(out: JsonWriter, value: Boolean?) {
+                out.value(value ?: false)
+            }
+
+            override fun read(reader: JsonReader): Boolean {
+                return readLenientBoolean(reader) ?: false
+            }
+        }
+        val booleanBoxedAdapter = object : TypeAdapter<Boolean?>() {
+            override fun write(out: JsonWriter, value: Boolean?) {
+                if (value == null) out.nullValue() else out.value(value)
+            }
+
+            override fun read(reader: JsonReader): Boolean? = readLenientBoolean(reader)
+        }
+        val intPrimitiveAdapter = object : TypeAdapter<Int>() {
+            override fun write(out: JsonWriter, value: Int?) {
+                out.value(value ?: 0)
+            }
+
+            override fun read(reader: JsonReader): Int {
+                return readLenientLong(reader)?.toInt() ?: 0
+            }
+        }
+        val intBoxedAdapter = object : TypeAdapter<Int?>() {
+            override fun write(out: JsonWriter, value: Int?) {
+                if (value == null) out.nullValue() else out.value(value)
+            }
+
+            override fun read(reader: JsonReader): Int? {
+                return readLenientLong(reader)?.toInt()
+            }
+        }
+        val longPrimitiveAdapter = object : TypeAdapter<Long>() {
+            override fun write(out: JsonWriter, value: Long?) {
+                out.value(value ?: 0L)
+            }
+
+            override fun read(reader: JsonReader): Long {
+                return readLenientLong(reader) ?: 0L
+            }
+        }
+        val longBoxedAdapter = object : TypeAdapter<Long?>() {
+            override fun write(out: JsonWriter, value: Long?) {
+                if (value == null) out.nullValue() else out.value(value)
+            }
+
+            override fun read(reader: JsonReader): Long? = readLenientLong(reader)
+        }
+        val doublePrimitiveAdapter = object : TypeAdapter<Double>() {
+            override fun write(out: JsonWriter, value: Double?) {
+                out.value(value ?: 0.0)
+            }
+
+            override fun read(reader: JsonReader): Double {
+                return readLenientDouble(reader) ?: 0.0
+            }
+        }
+        val doubleBoxedAdapter = object : TypeAdapter<Double?>() {
+            override fun write(out: JsonWriter, value: Double?) {
+                if (value == null) out.nullValue() else out.value(value)
+            }
+
+            override fun read(reader: JsonReader): Double? = readLenientDouble(reader)
+        }
+        val stringAdapter = object : TypeAdapter<String?>() {
+            override fun write(out: JsonWriter, value: String?) {
+                if (value == null) out.nullValue() else out.value(value)
+            }
+
+            override fun read(reader: JsonReader): String? {
+                return when (reader.peek()) {
+                    JsonToken.NULL -> {
+                        reader.nextNull()
+                        null
+                    }
+                    JsonToken.STRING -> reader.nextString()
+                    JsonToken.NUMBER -> reader.nextString()
+                    JsonToken.BOOLEAN -> reader.nextBoolean().toString()
+                    else -> {
+                        reader.skipValue()
+                        null
+                    }
+                }
+            }
+        }
+
+        return GsonBuilder()
+            .setLenient()
+            .registerTypeAdapter(Boolean::class.javaPrimitiveType!!, booleanPrimitiveAdapter)
+            .registerTypeAdapter(Boolean::class.javaObjectType, booleanBoxedAdapter)
+            .registerTypeAdapter(Int::class.javaPrimitiveType!!, intPrimitiveAdapter)
+            .registerTypeAdapter(Int::class.javaObjectType, intBoxedAdapter)
+            .registerTypeAdapter(Long::class.javaPrimitiveType!!, longPrimitiveAdapter)
+            .registerTypeAdapter(Long::class.javaObjectType, longBoxedAdapter)
+            .registerTypeAdapter(Double::class.javaPrimitiveType!!, doublePrimitiveAdapter)
+            .registerTypeAdapter(Double::class.javaObjectType, doubleBoxedAdapter)
+            .registerTypeAdapter(String::class.java, stringAdapter)
+            .create()
+    }
+
+    private fun readLenientBoolean(reader: JsonReader): Boolean? {
+        return when (reader.peek()) {
+            JsonToken.NULL -> {
+                reader.nextNull()
+                null
+            }
+            JsonToken.BOOLEAN -> reader.nextBoolean()
+            JsonToken.NUMBER -> reader.nextDouble() != 0.0
+            JsonToken.STRING -> {
+                when (reader.nextString().trim().lowercase(Locale.US)) {
+                    "true", "1", "yes" -> true
+                    "false", "0", "no" -> false
+                    else -> null
+                }
+            }
+            else -> {
+                reader.skipValue()
+                null
+            }
+        }
+    }
+
+    private fun readLenientLong(reader: JsonReader): Long? {
+        return when (reader.peek()) {
+            JsonToken.NULL -> {
+                reader.nextNull()
+                null
+            }
+            JsonToken.NUMBER -> {
+                val raw = reader.nextString().trim()
+                raw.toLongOrNull() ?: raw.toDoubleOrNull()?.takeIf { it.isFinite() }?.toLong()
+            }
+            JsonToken.STRING -> {
+                val raw = reader.nextString().trim()
+                if (raw.startsWith("#")) {
+                    val clean = raw.removePrefix("#")
+                    when (clean.length) {
+                        6 -> (0xFF000000L or (clean.toLongOrNull(16) ?: return null))
+                        8 -> clean.toLongOrNull(16)
+                        else -> null
+                    }
+                } else {
+                    raw.toLongOrNull() ?: raw.toDoubleOrNull()?.takeIf { it.isFinite() }?.toLong()
+                }
+            }
+            JsonToken.BOOLEAN -> if (reader.nextBoolean()) 1L else 0L
+            else -> {
+                reader.skipValue()
+                null
+            }
+        }
+    }
+
+    private fun readLenientDouble(reader: JsonReader): Double? {
+        return when (reader.peek()) {
+            JsonToken.NULL -> {
+                reader.nextNull()
+                null
+            }
+            JsonToken.NUMBER -> {
+                reader.nextString().trim().toDoubleOrNull()?.takeIf { it.isFinite() }
+            }
+            JsonToken.STRING -> {
+                reader.nextString().trim().toDoubleOrNull()?.takeIf { it.isFinite() }
+            }
+            else -> {
+                reader.skipValue()
+                null
+            }
+        }
+    }
+
     fun sanitizeSubject(sub: SubjectEntity): SubjectEntity {
-        val name = if (!sub.name.isNullOrBlank()) sub.name.trim() else "Unnamed Subject"
-        val code = sub.code?.trim() ?: ""
-        val type = if (!sub.type.isNullOrBlank()) sub.type.trim() else "Lecture"
-        val teacher = sub.teacherName?.trim() ?: ""
-        val room = sub.room?.trim() ?: ""
-        val color = if (sub.colorValue != 0L) sub.colorValue else 0xFF2196F3L
-        val icon = if (!sub.iconName.isNullOrBlank()) sub.iconName.trim() else "Book"
-        val dur = if (sub.defaultSessionDurationMinutes > 0) sub.defaultSessionDurationMinutes else 60
-        val unitMins = if (sub.attendanceUnitMinutes > 0) sub.attendanceUnitMinutes else 60
-        val defaultUnits = if (sub.defaultAttendanceUnits > 0) sub.defaultAttendanceUnits else 1
-        val target = if (sub.targetPercentage > 0.0) sub.targetPercentage else 75.0
-        val reminder = if (sub.defaultReminderMinutes >= 0) sub.defaultReminderMinutes else 10
-        val notes = sub.notes?.trim() ?: ""
-        val lat = if (sub.latitude != null && sub.latitude in -90.0..90.0) sub.latitude else null
-        val lng = if (sub.longitude != null && sub.longitude in -180.0..180.0) sub.longitude else null
-        val radius = if (sub.locationRadiusMeters > 0) sub.locationRadiusMeters else 50
+        val rawName = (sub.name as String?)
+        val rawCode = (sub.code as String?)
+        val rawType = (sub.type as String?)
+        val rawTeacher = (sub.teacherName as String?)
+        val rawRoom = (sub.room as String?)
+        val rawIcon = (sub.iconName as String?)
+        val rawNotes = (sub.notes as String?)
+
+        val name = if (!rawName.isNullOrBlank()) rawName.trim() else "Unnamed Subject"
+        val code = rawCode?.trim() ?: ""
+        val type = if (!rawType.isNullOrBlank()) rawType.trim() else "Lecture"
+        val teacher = rawTeacher?.trim() ?: ""
+        val room = rawRoom?.trim() ?: ""
+        val color = if (sub.colorValue != 0L) sub.colorValue else DEFAULT_SUBJECT_COLOR
+        val icon = if (!rawIcon.isNullOrBlank()) rawIcon.trim() else "Book"
+        val dur = if (sub.defaultSessionDurationMinutes in 1..720) sub.defaultSessionDurationMinutes else 60
+        val unitMins = if (sub.attendanceUnitMinutes in 1..720) sub.attendanceUnitMinutes else 60
+        val defaultUnits = if (sub.defaultAttendanceUnits in 1..MAX_UNITS_PER_SESSION) sub.defaultAttendanceUnits else 1
+        val target = if (sub.targetPercentage.isFinite() && sub.targetPercentage in 1.0..100.0) sub.targetPercentage else 75.0
+        val reminder = if (sub.defaultReminderMinutes in 0..240) sub.defaultReminderMinutes else 10
+        val notes = rawNotes?.trim() ?: ""
+        val lat = if (sub.latitude != null && sub.latitude.isFinite() && sub.latitude in -90.0..90.0) sub.latitude else null
+        val lng = if (sub.longitude != null && sub.longitude.isFinite() && sub.longitude in -180.0..180.0) sub.longitude else null
+        val radius = if (sub.locationRadiusMeters in 10..5000) sub.locationRadiusMeters else 50
 
         return sub.copy(
             id = sub.id,
@@ -87,23 +288,36 @@ object ExportImportUtils {
     }
 
     fun sanitizeTimetableEntry(entry: TimetableEntryEntity, defaultStartDate: String = ""): TimetableEntryEntity {
-        val startTime = if (!entry.startTime.isNullOrBlank()) entry.startTime.trim() else "09:00"
-        val endTime = if (!entry.endTime.isNullOrBlank()) entry.endTime.trim() else "10:00"
-        val startDate = if (!entry.startDate.isNullOrBlank()) entry.startDate.trim() else defaultStartDate
-        val endDate = entry.endDate?.trim() ?: ""
-        val repeatType = if (!entry.repeatType.isNullOrBlank()) entry.repeatType.trim() else "WEEKLY"
-        val roomOverride = entry.roomOverride?.trim() ?: ""
-        val teacherOverride = entry.teacherOverride?.trim() ?: ""
-        val notes = entry.notes?.trim() ?: ""
-        val units = if (entry.attendanceUnitCount > 0) entry.attendanceUnitCount else 1
-        val reminder = if (entry.reminderMinutes >= 0) entry.reminderMinutes else 10
+        val rawStart = (entry.startTime as String?)
+        val rawEnd = (entry.endTime as String?)
+        val rawStartDate = (entry.startDate as String?)
+        val rawEndDate = (entry.endDate as String?)
+        val rawRepeat = (entry.repeatType as String?)
+        val rawRoom = (entry.roomOverride as String?)
+        val rawTeacher = (entry.teacherOverride as String?)
+        val rawNotes = (entry.notes as String?)
+
+        val startTime = DateUtils.normalizeTime24(rawStart, "09:00")
+        val endTime = DateUtils.normalizeTime24(rawEnd, "10:00")
+        val startDate = DateUtils.normalizeDateIsoOrBlank(rawStartDate).ifBlank { defaultStartDate }
+        val endDate = DateUtils.normalizeDateIsoOrBlank(rawEndDate)
+        val repeatType = if (!rawRepeat.isNullOrBlank()) rawRepeat.trim() else "WEEKLY"
+        val roomOverride = rawRoom?.trim() ?: ""
+        val teacherOverride = rawTeacher?.trim() ?: ""
+        val notes = rawNotes?.trim() ?: ""
+        val units = if (entry.attendanceUnitCount in 1..MAX_UNITS_PER_SESSION) entry.attendanceUnitCount else 1
+        val reminder = if (entry.reminderMinutes in 0..240) entry.reminderMinutes else 10
         val day = if (entry.dayOfWeek in 1..7) entry.dayOfWeek else 1
         val isActive = entry.isActive || (endDate.isBlank() || endDate >= DateUtils.todayIso())
-        val lat = if (entry.latitude != null && entry.latitude in -90.0..90.0) entry.latitude else null
-        val lng = if (entry.longitude != null && entry.longitude in -180.0..180.0) entry.longitude else null
-        val radius = if (entry.locationRadiusMeters > 0) entry.locationRadiusMeters else 50
+        val lat = if (entry.latitude != null && entry.latitude.isFinite() && entry.latitude in -90.0..90.0) entry.latitude else null
+        val lng = if (entry.longitude != null && entry.longitude.isFinite() && entry.longitude in -180.0..180.0) entry.longitude else null
+        val radius = if (entry.locationRadiusMeters in 10..5000) entry.locationRadiusMeters else 50
 
-        return entry.copy(
+        val rawWinStart = entry.autoMarkWindowStart?.let { DateUtils.normalizeTime24(it, "") }?.ifBlank { null }
+        val rawWinEnd = entry.autoMarkWindowEnd?.let { DateUtils.normalizeTime24(it, "") }?.ifBlank { null }
+        val sanitizedRequiredMins = entry.autoMarkRequiredMinutes?.takeIf { it in 1..720 }
+
+        val candidate = entry.copy(
             id = entry.id,
             subjectId = entry.subjectId,
             dayOfWeek = day,
@@ -121,22 +335,44 @@ object ExportImportUtils {
             latitude = lat,
             longitude = lng,
             locationRadiusMeters = radius,
+            autoMarkWindowStart = rawWinStart,
+            autoMarkWindowEnd = rawWinEnd,
+            autoMarkRequiredMinutes = sanitizedRequiredMins,
             createdAt = if (entry.createdAt > 0) entry.createdAt else System.currentTimeMillis(),
             updatedAt = if (entry.updatedAt > 0) entry.updatedAt else System.currentTimeMillis()
         )
+
+        val resolvedWindow = AutoAttendanceWindowHelper.resolveCheckWindow(candidate, 5)
+        return if (resolvedWindow?.hasCustomWindow == true) {
+            candidate.copy(
+                autoMarkWindowStart = resolvedWindow.windowStart,
+                autoMarkWindowEnd = resolvedWindow.windowEnd
+            )
+        } else {
+            candidate.copy(
+                autoMarkWindowStart = null,
+                autoMarkWindowEnd = null
+            )
+        }
     }
 
     fun sanitizeSession(session: AttendanceSessionEntity): AttendanceSessionEntity {
-        val sessionDate = if (!session.sessionDate.isNullOrBlank()) session.sessionDate.trim() else DateUtils.todayIso()
-        val startTime = if (!session.startTime.isNullOrBlank()) session.startTime.trim() else "09:00"
-        val endTime = if (!session.endTime.isNullOrBlank()) session.endTime.trim() else "10:00"
-        val expectedUnits = if (session.expectedUnitCount > 0) session.expectedUnitCount else 1
-        val notes = session.notes?.trim() ?: ""
-        val rescheduledReason = session.rescheduledReason?.trim() ?: ""
-        val originalDate = session.originalDate?.trim()?.ifBlank { null }
-        val originalTime = session.originalTime?.trim()?.ifBlank { null }
-        val rescheduledToDate = session.rescheduledToDate?.trim()?.ifBlank { null }
-        val rescheduledToTime = session.rescheduledToTime?.trim()?.ifBlank { null }
+        val rawDate = (session.sessionDate as String?)
+        val rawStart = (session.startTime as String?)
+        val rawEnd = (session.endTime as String?)
+        val rawNotes = (session.notes as String?)
+        val rawReason = (session.rescheduledReason as String?)
+
+        val sessionDate = DateUtils.normalizeDateIso(rawDate, DateUtils.todayIso())
+        val startTime = DateUtils.normalizeTime24(rawStart, "09:00")
+        val endTime = DateUtils.normalizeTime24(rawEnd, "10:00")
+        val expectedUnits = session.expectedUnitCount.coerceIn(1, MAX_UNITS_PER_SESSION)
+        val notes = rawNotes?.trim() ?: ""
+        val rescheduledReason = rawReason?.trim() ?: ""
+        val originalDate = DateUtils.normalizeDateIsoOrBlank(session.originalDate).ifBlank { null }
+        val originalTime = session.originalTime?.trim()?.ifBlank { null }?.let { DateUtils.normalizeTime24(it, it) }
+        val rescheduledToDate = DateUtils.normalizeDateIsoOrBlank(session.rescheduledToDate).ifBlank { null }
+        val rescheduledToTime = session.rescheduledToTime?.trim()?.ifBlank { null }?.let { DateUtils.normalizeTime24(it, it) }
 
         return session.copy(
             id = session.id,
@@ -160,7 +396,7 @@ object ExportImportUtils {
     }
 
     fun sanitizeUnit(unit: AttendanceUnitEntity, sessionId: Long): AttendanceUnitEntity {
-        val rawStatus = unit.status?.trim()?.uppercase() ?: ""
+        val rawStatus = (unit.status as String?)?.trim()?.uppercase(Locale.US) ?: ""
         val status = when (rawStatus) {
             "PRESENT", "ATTENDED", "YES" -> "PRESENT"
             "ABSENT", "BUNKED", "MISSED", "NO" -> "ABSENT"
@@ -170,7 +406,7 @@ object ExportImportUtils {
         return unit.copy(
             id = 0,
             sessionId = sessionId,
-            unitIndex = unit.unitIndex.coerceAtLeast(0),
+            unitIndex = unit.unitIndex.coerceIn(0, MAX_UNITS_PER_SESSION - 1),
             status = status,
             markedAt = if (unit.markedAt > 0) unit.markedAt else System.currentTimeMillis(),
             updatedAt = if (unit.updatedAt > 0) unit.updatedAt else System.currentTimeMillis()
@@ -178,9 +414,12 @@ object ExportImportUtils {
     }
 
     fun sanitizeHoliday(holiday: HolidayEntity): HolidayEntity {
-        val date = if (!holiday.date.isNullOrBlank()) holiday.date.trim() else DateUtils.todayIso()
-        val title = if (!holiday.title.isNullOrBlank()) holiday.title.trim() else "Holiday"
-        val notes = holiday.notes?.trim() ?: ""
+        val rawDate = (holiday.date as String?)
+        val rawTitle = (holiday.title as String?)
+        val rawNotes = (holiday.notes as String?)
+        val date = DateUtils.normalizeDateIso(rawDate, DateUtils.todayIso())
+        val title = if (!rawTitle.isNullOrBlank()) rawTitle.trim() else "Holiday"
+        val notes = rawNotes?.trim() ?: ""
         return holiday.copy(
             id = 0,
             date = date,
@@ -189,7 +428,7 @@ object ExportImportUtils {
         )
     }
 
-    suspend fun exportTimetableToJson(repository: AttendSmartlyRepository): String {
+    suspend fun exportTimetableToJson(repository: AttendSmartlyRepository): String = withContext(Dispatchers.IO) {
         val entries = repository.allActiveTimetableEntries.first()
         val subjectIds = entries.map { it.subjectId }.toSet()
         val allSubjects = repository.allSubjects.first()
@@ -201,14 +440,27 @@ object ExportImportUtils {
             subjects = relevantSubjects,
             timetableEntries = entries
         )
-        return gson.toJson(pkg)
+        gson.toJson(pkg)
+    }
+
+    private fun isValidSingleJsonDocument(text: String): Boolean {
+        return try {
+            val reader = JsonReader(StringReader(text))
+            reader.isLenient = false
+            JsonParser.parseReader(reader)
+            reader.peek() == JsonToken.END_DOCUMENT
+        } catch (_: Exception) {
+            false
+        }
     }
 
     fun autoRepairJson(raw: String): String {
         var text = raw.trim().removePrefix("\uFEFF")
+        if (text.isBlank() || isValidSingleJsonDocument(text)) {
+            return text
+        }
 
         // Pattern 1: Empty envelope pasted on top of "expectedUnitCount": 1 or similar session field
-        // E.g.: "}\s*ctedUnitCount": 1  or  "}\s*\"expectedUnitCount"
         if (text.contains(Regex("""\}\s*\"?c?t?e?d?UnitCount\"?""", RegexOption.IGNORE_CASE))) {
             text = text.replace(
                 Regex("""\{\s*\"exportedAt\"[\s\S]*?\}\s*\"?c?t?e?d?UnitCount\"?""", RegexOption.IGNORE_CASE),
@@ -220,7 +472,7 @@ object ExportImportUtils {
             )
         }
 
-        // Pattern 2: Multiple root objects or envelope followed by session id:
+        // Pattern 2: Multiple root objects or envelope followed by session id
         if (text.contains(Regex("""\}\s*\"id\":\s*\d+,\s*\"notes\"""", RegexOption.IGNORE_CASE))) {
             text = text.replace(
                 Regex("""\{\s*\"exportedAt\"[\s\S]*?\}\s*\"id\":\s*(\d+)""", RegexOption.IGNORE_CASE),
@@ -292,7 +544,7 @@ object ExportImportUtils {
         val list = mutableListOf<T>()
         for (elem in jsonArray) {
             try {
-                val item = gson.fromJson(elem, clazz)
+                val item = importGson.fromJson(elem, clazz)
                 if (item != null) list.add(item)
             } catch (_: Exception) {}
         }
@@ -306,7 +558,7 @@ object ExportImportUtils {
             if (elem.isJsonArray) {
                 for (item in elem.asJsonArray) {
                     try {
-                        val obj = gson.fromJson(item, clazz)
+                        val obj = importGson.fromJson(item, clazz)
                         if (obj != null) list.add(obj)
                     } catch (_: Exception) {}
                 }
@@ -317,7 +569,7 @@ object ExportImportUtils {
         val objects = extractObjectsFromBlock(arrayJson)
         for (objStr in objects) {
             try {
-                val obj = gson.fromJson(objStr, clazz)
+                val obj = importGson.fromJson(objStr, clazz)
                 if (obj != null) list.add(obj)
             } catch (_: Exception) {}
         }
@@ -333,7 +585,7 @@ object ExportImportUtils {
         outHolidays: MutableList<HolidayEntity>
     ) {
         val arrayPatterns = listOf(
-            listOf("subjects", "subjectList", "allSubjects", "subjectsList") to "subjects",
+            listOf("subjects", "subjectList", "subject_list", "allSubjects", "subjectsList") to "subjects",
             listOf("timetableEntries", "timetable_entries", "timetable", "entries", "allTimetableEntries", "schedule", "timetableList") to "timetable",
             listOf("sessions", "attendanceSessions", "attendance_sessions", "attendance", "allSessions", "sessionList", "session_list") to "sessions",
             listOf("units", "attendanceUnits", "attendance_units", "allUnits", "unitList", "unit_list") to "units",
@@ -362,8 +614,8 @@ object ExportImportUtils {
             val sessionObjects = extractObjectsContaining(rawText, listOf("sessionDate", "subjectId"))
             for (objStr in sessionObjects) {
                 try {
-                    val s = gson.fromJson(objStr, AttendanceSessionEntity::class.java)
-                    if (s != null && s.sessionDate.isNotBlank()) outSessions.add(s)
+                    val s = importGson.fromJson(objStr, AttendanceSessionEntity::class.java)
+                    if (s != null && !(s.sessionDate as String?).isNullOrBlank()) outSessions.add(s)
                 } catch (_: Exception) {}
             }
         }
@@ -371,8 +623,8 @@ object ExportImportUtils {
             val subjectObjects = extractObjectsContaining(rawText, listOf("targetPercentage", "name"))
             for (objStr in subjectObjects) {
                 try {
-                    val s = gson.fromJson(objStr, SubjectEntity::class.java)
-                    if (s != null && s.name.isNotBlank()) outSubjects.add(s)
+                    val s = importGson.fromJson(objStr, SubjectEntity::class.java)
+                    if (s != null && !(s.name as String?).isNullOrBlank()) outSubjects.add(s)
                 } catch (_: Exception) {}
             }
         }
@@ -380,7 +632,7 @@ object ExportImportUtils {
             val ttObjects = extractObjectsContaining(rawText, listOf("dayOfWeek", "subjectId", "startTime"))
             for (objStr in ttObjects) {
                 try {
-                    val tt = gson.fromJson(objStr, TimetableEntryEntity::class.java)
+                    val tt = importGson.fromJson(objStr, TimetableEntryEntity::class.java)
                     if (tt != null && tt.dayOfWeek in 1..7) outTimetable.add(tt)
                 } catch (_: Exception) {}
             }
@@ -389,7 +641,7 @@ object ExportImportUtils {
             val unitObjects = extractObjectsContaining(rawText, listOf("sessionId", "unitIndex", "status"))
             for (objStr in unitObjects) {
                 try {
-                    val u = gson.fromJson(objStr, AttendanceUnitEntity::class.java)
+                    val u = importGson.fromJson(objStr, AttendanceUnitEntity::class.java)
                     if (u != null) outUnits.add(u)
                 } catch (_: Exception) {}
             }
@@ -401,11 +653,11 @@ object ExportImportUtils {
         repository: AttendSmartlyRepository,
         effectiveStartDate: String = DateUtils.todayIso(),
         replaceExisting: Boolean = false
-    ): Pair<Boolean, String> {
-        return try {
+    ): Pair<Boolean, String> = withContext(Dispatchers.IO) {
+        try {
             val raw = jsonString.trim().removePrefix("\uFEFF")
             if (raw.isBlank()) {
-                return Pair(false, "Backup file is empty.")
+                return@withContext Pair(false, "Backup file is empty.")
             }
 
             val cleanJson = autoRepairJson(raw)
@@ -416,13 +668,15 @@ object ExportImportUtils {
             val units = mutableListOf<AttendanceUnitEntity>()
             val holidays = mutableListOf<HolidayEntity>()
 
+            var hasTrailingUnparsedTokens = false
+
             try {
-                val jsonElement = try {
-                    JsonParser.parseString(cleanJson)
+                val reader = JsonReader(StringReader(cleanJson)).apply { isLenient = true }
+                val jsonElement = JsonParser.parseReader(reader)
+                hasTrailingUnparsedTokens = try {
+                    reader.peek() != JsonToken.END_DOCUMENT
                 } catch (_: Exception) {
-                    val reader = com.google.gson.stream.JsonReader(java.io.StringReader(cleanJson))
-                    reader.isLenient = true
-                    JsonParser.parseReader(reader)
+                    true
                 }
 
                 if (jsonElement.isJsonObject) {
@@ -446,34 +700,20 @@ object ExportImportUtils {
                         return null
                     }
 
-                    // Parse subjects
-                    val subjectsJson = findArray("subjects", "subjectList", "subject_list", "allSubjects", "subjectsList")
-                    if (subjectsJson != null) {
-                        subjects.addAll(parseJsonArray(subjectsJson, SubjectEntity::class.java))
+                    findArray("subjects", "subjectList", "subject_list", "allSubjects", "subjectsList")?.let {
+                        subjects.addAll(parseJsonArray(it, SubjectEntity::class.java))
                     }
-
-                    // Parse timetable entries
-                    val timetableJson = findArray("timetableEntries", "timetable_entries", "timetable", "entries", "allTimetableEntries", "schedule", "timetableList")
-                    if (timetableJson != null) {
-                        timetableEntries.addAll(parseJsonArray(timetableJson, TimetableEntryEntity::class.java))
+                    findArray("timetableEntries", "timetable_entries", "timetable", "entries", "allTimetableEntries", "schedule", "timetableList")?.let {
+                        timetableEntries.addAll(parseJsonArray(it, TimetableEntryEntity::class.java))
                     }
-
-                    // Parse sessions
-                    val sessionsJson = findArray("sessions", "attendanceSessions", "attendance_sessions", "attendance", "allSessions", "sessionList", "session_list")
-                    if (sessionsJson != null) {
-                        sessions.addAll(parseJsonArray(sessionsJson, AttendanceSessionEntity::class.java))
+                    findArray("sessions", "attendanceSessions", "attendance_sessions", "attendance", "allSessions", "sessionList", "session_list")?.let {
+                        sessions.addAll(parseJsonArray(it, AttendanceSessionEntity::class.java))
                     }
-
-                    // Parse units
-                    val unitsJson = findArray("units", "attendanceUnits", "attendance_units", "allUnits", "unitList", "unit_list")
-                    if (unitsJson != null) {
-                        units.addAll(parseJsonArray(unitsJson, AttendanceUnitEntity::class.java))
+                    findArray("units", "attendanceUnits", "attendance_units", "allUnits", "unitList", "unit_list")?.let {
+                        units.addAll(parseJsonArray(it, AttendanceUnitEntity::class.java))
                     }
-
-                    // Parse holidays
-                    val holidaysJson = findArray("holidays", "holidayList", "holiday_list", "allHolidays")
-                    if (holidaysJson != null) {
-                        holidays.addAll(parseJsonArray(holidaysJson, HolidayEntity::class.java))
+                    findArray("holidays", "holidayList", "holiday_list", "allHolidays")?.let {
+                        holidays.addAll(parseJsonArray(it, HolidayEntity::class.java))
                     }
                 } else if (jsonElement.isJsonArray) {
                     val array = jsonElement.asJsonArray
@@ -491,53 +731,89 @@ object ExportImportUtils {
                     }
                 }
             } catch (_: Exception) {
-                // Ignore and fall back to regex/bracket extractor below
+                hasTrailingUnparsedTokens = true
             }
 
-            // If standard JSON parsing didn't find data or failed, extract with resilient scanner
-            if (subjects.isEmpty() && timetableEntries.isEmpty() && sessions.isEmpty() && holidays.isEmpty()) {
-                extractEntitiesFromMalformedJson(cleanJson, subjects, timetableEntries, sessions, units, holidays)
+            if (hasTrailingUnparsedTokens || (subjects.isEmpty() && timetableEntries.isEmpty() && sessions.isEmpty() && holidays.isEmpty())) {
+                val scannedSubjects = mutableListOf<SubjectEntity>()
+                val scannedTimetable = mutableListOf<TimetableEntryEntity>()
+                val scannedSessions = mutableListOf<AttendanceSessionEntity>()
+                val scannedUnits = mutableListOf<AttendanceUnitEntity>()
+                val scannedHolidays = mutableListOf<HolidayEntity>()
+                extractEntitiesFromMalformedJson(
+                    cleanJson,
+                    scannedSubjects,
+                    scannedTimetable,
+                    scannedSessions,
+                    scannedUnits,
+                    scannedHolidays
+                )
+                if (subjects.isEmpty()) subjects.addAll(scannedSubjects)
+                if (timetableEntries.isEmpty()) timetableEntries.addAll(scannedTimetable)
+                if (sessions.isEmpty()) sessions.addAll(scannedSessions)
+                if (units.isEmpty()) units.addAll(scannedUnits)
+                if (holidays.isEmpty()) holidays.addAll(scannedHolidays)
             }
 
             if (timetableEntries.isEmpty() && subjects.isEmpty() && sessions.isEmpty() && holidays.isEmpty()) {
-                return Pair(false, "No valid subjects, timetable entries, or attendance data found in file.")
+                return@withContext Pair(false, "No valid subjects, timetable entries, or attendance data found in file.")
             }
 
-            if (replaceExisting) {
-                val yesterdayStr = try {
-                    LocalDate.parse(effectiveStartDate, DateUtils.isoDateFormatter).minusDays(1).format(DateUtils.isoDateFormatter)
-                } catch (e: Exception) { "" }
-                if (yesterdayStr.isNotBlank()) {
-                    repository.allActiveTimetableEntries.first().forEach {
-                        repository.retireTimetableEntry(it.id, effectiveStartDate)
+            val normalizedEffectiveStart = DateUtils.normalizeDateIso(effectiveStartDate, DateUtils.todayIso())
+
+            val resultCounts = repository.runInTransaction {
+                if (replaceExisting) {
+                    val yesterdayStr = try {
+                        LocalDate.parse(normalizedEffectiveStart, DateUtils.isoDateFormatter)
+                            .minusDays(1)
+                            .format(DateUtils.isoDateFormatter)
+                    } catch (_: Exception) { "" }
+                    if (yesterdayStr.isNotBlank()) {
+                        repository.allActiveTimetableEntries.first().forEach {
+                            repository.retireTimetableEntry(it.id, normalizedEffectiveStart)
+                        }
                     }
                 }
-            }
 
-            // 1. Map and insert subjects
-            val existingSubjectsList = repository.allSubjects.first()
-            val existingSubjects = existingSubjectsList.associateBy { it.name.trim().lowercase() }
-            val existingSubjectIds = existingSubjectsList.map { it.id }.toSet()
-            val subjectIdMap = mutableMapOf<Long, Long>()
+                // 1. Map and insert subjects without collapsing distinct types (e.g. Lecture vs Lab)
+                val currentSubjectsList = repository.allSubjects.first().toMutableList()
+                val subjectsByNameAndType = mutableMapOf<Pair<String, String>, SubjectEntity>()
+                val subjectsByNameOnly = mutableMapOf<String, MutableList<SubjectEntity>>()
 
-            for (rawSub in subjects) {
-                val sub = sanitizeSubject(rawSub)
-                val existing = existingSubjects[sub.name.trim().lowercase()]
-                if (existing != null) {
-                    if (rawSub.id != 0L) {
-                        subjectIdMap[rawSub.id] = existing.id
-                    }
-                    // Update any empty fields on existing subject if backup has values
-                    val shouldUpdate = replaceExisting ||
-                        (existing.teacherName.isBlank() && sub.teacherName.isNotBlank()) ||
-                        (existing.room.isBlank() && sub.room.isNotBlank()) ||
-                        (existing.code.isBlank() && sub.code.isNotBlank()) ||
-                        (existing.latitude == null && sub.latitude != null) ||
-                        (existing.longitude == null && sub.longitude != null)
+                fun indexSubject(s: SubjectEntity) {
+                    val normName = s.name.trim().lowercase(Locale.US)
+                    val normType = s.type.trim().lowercase(Locale.US)
+                    subjectsByNameAndType[normName to normType] = s
+                    val byName = subjectsByNameOnly.getOrPut(normName) { mutableListOf() }
+                    byName.removeAll { it.id == s.id }
+                    byName.add(s)
+                }
+                currentSubjectsList.forEach { indexSubject(it) }
 
-                    if (shouldUpdate) {
-                        repository.updateSubject(
-                            existing.copy(
+                val existingSubjectIds = currentSubjectsList.map { it.id }.toSet()
+                val subjectIdMap = mutableMapOf<Long, Long>()
+
+                for (rawSub in subjects) {
+                    val sub = sanitizeSubject(rawSub)
+                    val normName = sub.name.trim().lowercase(Locale.US)
+                    val normType = sub.type.trim().lowercase(Locale.US)
+
+                    val existing = subjectsByNameAndType[normName to normType]
+                        ?: subjectsByNameOnly[normName]?.singleOrNull()
+
+                    if (existing != null) {
+                        if (rawSub.id != 0L) {
+                            subjectIdMap[rawSub.id] = existing.id
+                        }
+                        val shouldUpdate = replaceExisting ||
+                            (existing.teacherName.isBlank() && sub.teacherName.isNotBlank()) ||
+                            (existing.room.isBlank() && sub.room.isNotBlank()) ||
+                            (existing.code.isBlank() && sub.code.isNotBlank()) ||
+                            (existing.latitude == null && sub.latitude != null) ||
+                            (existing.longitude == null && sub.longitude != null)
+
+                        if (shouldUpdate) {
+                            val merged = existing.copy(
                                 teacherName = if (replaceExisting && sub.teacherName.isNotBlank()) sub.teacherName else existing.teacherName.ifBlank { sub.teacherName },
                                 room = if (replaceExisting && sub.room.isNotBlank()) sub.room else existing.room.ifBlank { sub.room },
                                 code = if (replaceExisting && sub.code.isNotBlank()) sub.code else existing.code.ifBlank { sub.code },
@@ -545,110 +821,175 @@ object ExportImportUtils {
                                 longitude = if (replaceExisting && sub.longitude != null) sub.longitude else (existing.longitude ?: sub.longitude),
                                 locationRadiusMeters = if (replaceExisting && sub.latitude != null) sub.locationRadiusMeters else if (existing.latitude == null && sub.latitude != null) sub.locationRadiusMeters else existing.locationRadiusMeters
                             )
+                            repository.updateSubject(merged)
+                            indexSubject(merged)
+                        }
+                    } else {
+                        val newId = repository.insertSubject(sub.copy(id = 0))
+                        val inserted = sub.copy(id = newId)
+                        currentSubjectsList.add(inserted)
+                        indexSubject(inserted)
+                        if (rawSub.id != 0L) {
+                            subjectIdMap[rawSub.id] = newId
+                        }
+                    }
+                }
+
+                // Helper to get or create valid subject ID for foreign key integrity
+                suspend fun resolveSubjectId(rawSubjectId: Long): Long {
+                    val mappedId = subjectIdMap[rawSubjectId]
+                    if (mappedId != null) return mappedId
+
+                    if (rawSubjectId > 0L && (existingSubjectIds.contains(rawSubjectId) || repository.getSubjectById(rawSubjectId) != null)) {
+                        subjectIdMap[rawSubjectId] = rawSubjectId
+                        return rawSubjectId
+                    }
+
+                    val existingPlaceholder = subjectsByNameOnly["imported subject"]?.firstOrNull()
+                    if (existingPlaceholder != null) {
+                        subjectIdMap[rawSubjectId] = existingPlaceholder.id
+                        return existingPlaceholder.id
+                    }
+
+                    if (currentSubjectsList.isNotEmpty() && subjects.isEmpty()) {
+                        // Partial export without subjects list: map to first available subject
+                        val fallbackId = currentSubjectsList.first().id
+                        subjectIdMap[rawSubjectId] = fallbackId
+                        return fallbackId
+                    }
+
+                    val placeholder = SubjectEntity(
+                        name = "Imported Subject",
+                        type = "Lecture"
+                    )
+                    val createdId = repository.insertSubject(placeholder)
+                    val inserted = placeholder.copy(id = createdId)
+                    currentSubjectsList.add(inserted)
+                    indexSubject(inserted)
+                    subjectIdMap[rawSubjectId] = createdId
+                    return createdId
+                }
+
+                // 2. Map and insert/deduplicate timetable entries
+                val existingTimetable = repository.allTimetableEntries.first().toMutableList()
+                val timetableIdMap = mutableMapOf<Long, Long>()
+                var importedTimetableCount = 0
+
+                for (rawEntry in timetableEntries) {
+                    val resolvedSubId = resolveSubjectId(rawEntry.subjectId)
+                    val rawStartDate = (rawEntry.startDate as String?)
+                    val entryStartDate = if (!rawStartDate.isNullOrBlank()) {
+                        DateUtils.normalizeDateIsoOrBlank(rawStartDate)
+                    } else if (replaceExisting) {
+                        normalizedEffectiveStart
+                    } else {
+                        ""
+                    }
+                    val entry = sanitizeTimetableEntry(rawEntry, entryStartDate).copy(
+                        id = 0,
+                        subjectId = resolvedSubId,
+                        startDate = entryStartDate,
+                        endDate = DateUtils.normalizeDateIsoOrBlank(rawEntry.endDate),
+                        createdAt = if (rawEntry.createdAt > 0) rawEntry.createdAt else System.currentTimeMillis()
+                    )
+
+                    val duplicateExisting = existingTimetable.find { existing ->
+                        existing.subjectId == entry.subjectId &&
+                            existing.dayOfWeek == entry.dayOfWeek &&
+                            existing.startTime == entry.startTime &&
+                            existing.endTime == entry.endTime &&
+                            existing.startDate == entry.startDate &&
+                            existing.endDate == entry.endDate &&
+                            existing.isActive == entry.isActive
+                    }
+
+                    if (duplicateExisting != null) {
+                        if (rawEntry.id != 0L) {
+                            timetableIdMap[rawEntry.id] = duplicateExisting.id
+                        }
+                        val enriched = duplicateExisting.copy(
+                            roomOverride = duplicateExisting.roomOverride.ifBlank { entry.roomOverride },
+                            teacherOverride = duplicateExisting.teacherOverride.ifBlank { entry.teacherOverride },
+                            latitude = duplicateExisting.latitude ?: entry.latitude,
+                            longitude = duplicateExisting.longitude ?: entry.longitude,
+                            locationRadiusMeters = if (duplicateExisting.latitude == null && entry.latitude != null) entry.locationRadiusMeters else duplicateExisting.locationRadiusMeters,
+                            autoMarkWindowStart = duplicateExisting.autoMarkWindowStart ?: entry.autoMarkWindowStart,
+                            autoMarkWindowEnd = duplicateExisting.autoMarkWindowEnd ?: entry.autoMarkWindowEnd,
+                            autoMarkRequiredMinutes = duplicateExisting.autoMarkRequiredMinutes ?: entry.autoMarkRequiredMinutes
                         )
-                    }
-                } else {
-                    val newId = repository.insertSubject(sub.copy(id = 0))
-                    if (rawSub.id != 0L) {
-                        subjectIdMap[rawSub.id] = newId
-                    }
-                }
-            }
-
-            // Helper to get or create valid subject ID for foreign key integrity
-            suspend fun resolveSubjectId(rawSubjectId: Long): Long {
-                // If mapped in subjectIdMap
-                val mappedId = subjectIdMap[rawSubjectId]
-                if (mappedId != null) return mappedId
-
-                // If rawSubjectId exists in database
-                if (existingSubjectIds.contains(rawSubjectId) || repository.getSubjectById(rawSubjectId) != null) {
-                    subjectIdMap[rawSubjectId] = rawSubjectId
-                    return rawSubjectId
-                }
-
-                // If existing subjects has any subject, fallback to first subject
-                val currentSubjects = repository.allSubjects.first()
-                if (currentSubjects.isNotEmpty()) {
-                    val fallbackId = currentSubjects.first().id
-                    subjectIdMap[rawSubjectId] = fallbackId
-                    return fallbackId
-                }
-
-                // Otherwise, create a placeholder subject to satisfy foreign key constraints
-                val placeholder = SubjectEntity(
-                    name = "Imported Subject",
-                    type = "Lecture"
-                )
-                val createdId = repository.insertSubject(placeholder)
-                subjectIdMap[rawSubjectId] = createdId
-                return createdId
-            }
-
-            // 2. Map and insert timetable entries
-            val timetableIdMap = mutableMapOf<Long, Long>()
-            var importedTimetableCount = 0
-
-            for (rawEntry in timetableEntries) {
-                val resolvedSubId = resolveSubjectId(rawEntry.subjectId)
-                val entryStartDate = if (!rawEntry.startDate.isNullOrBlank()) rawEntry.startDate.trim()
-                else if (replaceExisting) effectiveStartDate
-                else ""
-                val entry = sanitizeTimetableEntry(rawEntry, entryStartDate).copy(
-                    id = 0,
-                    subjectId = resolvedSubId,
-                    startDate = entryStartDate,
-                    endDate = rawEntry.endDate?.trim() ?: "",
-                    createdAt = if (rawEntry.createdAt > 0) rawEntry.createdAt else System.currentTimeMillis()
-                )
-                val newId = repository.insertTimetableEntry(entry)
-                if (rawEntry.id != 0L) {
-                    timetableIdMap[rawEntry.id] = newId
-                }
-                importedTimetableCount++
-            }
-
-            // 3. Map and insert sessions & units
-            var importedSessionCount = 0
-            for (rawSession in sessions) {
-                val resolvedSubId = resolveSubjectId(rawSession.subjectId)
-                val mappedTimetableId = if (rawSession.timetableEntryId != null) {
-                    timetableIdMap[rawSession.timetableEntryId]
-                } else null
-
-                val session = sanitizeSession(rawSession).copy(
-                    id = 0,
-                    subjectId = resolvedSubId,
-                    timetableEntryId = mappedTimetableId
-                )
-
-                val sessionUnits = if (rawSession.id != 0L) {
-                    units.filter { it.sessionId == rawSession.id }
-                } else emptyList()
-
-                val preparedUnits = if (sessionUnits.isNotEmpty()) {
-                    sessionUnits.map { sanitizeUnit(it, 0) }
-                } else {
-                    List(session.expectedUnitCount.coerceAtLeast(1)) { idx ->
-                        AttendanceUnitEntity(
-                            sessionId = 0,
-                            unitIndex = idx,
-                            status = AttendanceStatus.PRESENT.name
-                        )
+                        if (enriched != duplicateExisting) {
+                            repository.updateTimetableEntry(enriched)
+                        }
+                    } else {
+                        val newId = repository.insertTimetableEntry(entry)
+                        existingTimetable.add(entry.copy(id = newId))
+                        if (rawEntry.id != 0L) {
+                            timetableIdMap[rawEntry.id] = newId
+                        }
+                        importedTimetableCount++
                     }
                 }
 
-                repository.createOrUpdateSessionWithUnits(session, preparedUnits)
-                importedSessionCount++
+                // 3. Map and insert sessions & units (pre-grouped O(N + M))
+                val unitsBySessionId = units.groupBy { it.sessionId }
+                var importedSessionCount = 0
+
+                for (rawSession in sessions) {
+                    val resolvedSubId = resolveSubjectId(rawSession.subjectId)
+                    val mappedTimetableId = if (rawSession.timetableEntryId != null) {
+                        timetableIdMap[rawSession.timetableEntryId]
+                    } else {
+                        null
+                    }
+
+                    val session = sanitizeSession(rawSession).copy(
+                        id = 0,
+                        subjectId = resolvedSubId,
+                        timetableEntryId = mappedTimetableId
+                    )
+
+                    val sessionUnits = if (rawSession.id != 0L) {
+                        (unitsBySessionId[rawSession.id] ?: emptyList()).sortedBy { it.unitIndex }
+                    } else {
+                        emptyList()
+                    }
+
+                    val preparedUnits = if (sessionUnits.isNotEmpty()) {
+                        sessionUnits.map { sanitizeUnit(it, 0) }
+                    } else {
+                        List(session.expectedUnitCount.coerceIn(1, MAX_UNITS_PER_SESSION)) { idx ->
+                            AttendanceUnitEntity(
+                                sessionId = 0,
+                                unitIndex = idx,
+                                status = AttendanceStatus.PRESENT.name
+                            )
+                        }
+                    }
+
+                    repository.createOrUpdateSessionWithUnits(session, preparedUnits)
+                    importedSessionCount++
+                }
+
+                // 4. Insert deduplicated holidays
+                val existingHolidays = repository.allHolidays.first()
+                val existingHolidayKeys = existingHolidays.map {
+                    it.date to it.title.trim().lowercase(Locale.US)
+                }.toMutableSet()
+
+                var importedHolidayCount = 0
+                for (rawHoliday in holidays) {
+                    val holiday = sanitizeHoliday(rawHoliday)
+                    val key = holiday.date to holiday.title.trim().lowercase(Locale.US)
+                    if (existingHolidayKeys.add(key)) {
+                        repository.insertHoliday(holiday)
+                        importedHolidayCount++
+                    }
+                }
+
+                Triple(importedTimetableCount, importedSessionCount, importedHolidayCount)
             }
 
-            // 4. Insert holidays
-            var importedHolidayCount = 0
-            for (rawHoliday in holidays) {
-                val holiday = sanitizeHoliday(rawHoliday)
-                repository.insertHoliday(holiday)
-                importedHolidayCount++
-            }
+            val (importedTimetableCount, importedSessionCount, importedHolidayCount) = resultCounts
 
             val msg = buildString {
                 val parts = mutableListOf<String>()
@@ -666,11 +1007,11 @@ object ExportImportUtils {
             Pair(true, msg)
         } catch (e: Exception) {
             e.printStackTrace()
-            Pair(false, "Failed to import backup: ${e.message}")
+            Pair(false, "Failed to import backup: ${e.localizedMessage ?: e.message}")
         }
     }
 
-    suspend fun exportToJson(repository: AttendSmartlyRepository): String {
+    suspend fun exportToJson(repository: AttendSmartlyRepository): String = withContext(Dispatchers.IO) {
         val backup = AttendSmartlyBackup(
             version = 1,
             exportedAt = System.currentTimeMillis(),
@@ -680,14 +1021,14 @@ object ExportImportUtils {
             units = repository.allUnits.first(),
             holidays = repository.allHolidays.first()
         )
-        return gson.toJson(backup)
+        gson.toJson(backup)
     }
 
     suspend fun restoreFromJson(
         jsonString: String,
         repository: AttendSmartlyRepository
-    ): Pair<Boolean, String> {
-        return try {
+    ): Pair<Boolean, String> = withContext(Dispatchers.IO) {
+        try {
             importTimetableFromJson(
                 jsonString = jsonString,
                 repository = repository,
@@ -700,7 +1041,9 @@ object ExportImportUtils {
         }
     }
 
-    suspend fun exportToCsv(repository: AttendSmartlyRepository): String {
+    private fun csvCell(value: String): String = "\"${value.replace("\"", "\"\"")}\""
+
+    suspend fun exportToCsv(repository: AttendSmartlyRepository): String = withContext(Dispatchers.IO) {
         val subjects = repository.allSubjects.first()
         val allSessions = repository.allSessions.first()
         val allUnits = repository.allUnits.first()
@@ -713,45 +1056,48 @@ object ExportImportUtils {
             val sessionIds = subjectSessions.map { it.id }.toSet()
             val subjectUnits = allUnits.filter { sessionIds.contains(it.sessionId) }
             val unitStatuses = subjectUnits.mapNotNull {
-                try { AttendanceStatus.valueOf(it.status) } catch (e: Exception) { null }
+                try { AttendanceStatus.valueOf(it.status) } catch (_: Exception) { null }
             }
 
             val summary = AttendanceCalculator.calculate(unitStatuses, subject.targetPercentage)
 
-            sb.append("\"${subject.name}\",")
-            sb.append("\"${subject.code}\",")
-            sb.append("\"${subject.type}\",")
+            sb.append("${csvCell(subject.name)},")
+            sb.append("${csvCell(subject.code)},")
+            sb.append("${csvCell(subject.type)},")
             sb.append("${summary.totalConductedUnits},")
             sb.append("${summary.presentUnits},")
             sb.append("${summary.absentUnits},")
             sb.append("${summary.cancelledUnits},")
-            sb.append("${String.format("%.2f", summary.percentage)}%,")
+            sb.append("${String.format(Locale.US, "%.2f", summary.percentage)}%,")
             sb.append("${subject.targetPercentage}%,")
-            sb.append("\"${summary.statusMessage}\"\n")
+            sb.append("${csvCell(summary.statusMessage)}\n")
         }
 
-        return sb.toString()
+        sb.toString()
     }
 
-    suspend fun exportDataToJson(context: Context, repository: AttendSmartlyRepository, uri: Uri): Boolean {
+    suspend fun exportDataToJson(context: Context, repository: AttendSmartlyRepository, uri: Uri): Boolean = withContext(Dispatchers.IO) {
         val json = exportToJson(repository)
-        return writeTextToUri(context, uri, json)
+        writeTextToUri(context, uri, json)
     }
 
-    suspend fun importDataFromJson(context: Context, repository: AttendSmartlyRepository, uri: Uri): Pair<Boolean, String> {
-        val json = readTextFromUri(context, uri) ?: return Pair(false, "Could not open or read the selected file.")
-        return restoreFromJson(json, repository)
+    suspend fun importDataFromJson(context: Context, repository: AttendSmartlyRepository, uri: Uri): Pair<Boolean, String> = withContext(Dispatchers.IO) {
+        val json = readTextFromUri(context, uri)
+            ?: return@withContext Pair(false, "Could not open or read the selected file.")
+        restoreFromJson(json, repository)
     }
 
-    suspend fun exportAttendanceCsv(context: Context, repository: AttendSmartlyRepository, uri: Uri): Boolean {
+    suspend fun exportAttendanceCsv(context: Context, repository: AttendSmartlyRepository, uri: Uri): Boolean = withContext(Dispatchers.IO) {
         val csv = exportToCsv(repository)
-        return writeTextToUri(context, uri, csv)
+        writeTextToUri(context, uri, csv)
     }
 
-    fun writeTextToUri(context: Context, uri: Uri, content: String): Boolean {
-        return try {
-            context.contentResolver.openOutputStream(uri)?.use { outputStream ->
-                outputStream.write(content.toByteArray(java.nio.charset.StandardCharsets.UTF_8))
+    suspend fun writeTextToUri(context: Context, uri: Uri, content: String): Boolean = withContext(Dispatchers.IO) {
+        try {
+            val stream = context.contentResolver.openOutputStream(uri) ?: return@withContext false
+            stream.use { outputStream ->
+                outputStream.write(content.toByteArray(StandardCharsets.UTF_8))
+                outputStream.flush()
             }
             true
         } catch (e: Exception) {
@@ -760,10 +1106,10 @@ object ExportImportUtils {
         }
     }
 
-    fun readTextFromUri(context: Context, uri: Uri): String? {
-        return try {
+    suspend fun readTextFromUri(context: Context, uri: Uri): String? = withContext(Dispatchers.IO) {
+        try {
             context.contentResolver.openInputStream(uri)?.use { inputStream ->
-                BufferedReader(InputStreamReader(inputStream, java.nio.charset.StandardCharsets.UTF_8)).use { reader ->
+                BufferedReader(InputStreamReader(inputStream, StandardCharsets.UTF_8)).use { reader ->
                     reader.readText().trim().removePrefix("\uFEFF")
                 }
             }

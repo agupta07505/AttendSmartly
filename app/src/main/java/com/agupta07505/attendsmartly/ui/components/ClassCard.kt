@@ -32,6 +32,7 @@ import com.agupta07505.attendsmartly.data.local.entity.AttendanceSessionEntity
 import com.agupta07505.attendsmartly.data.local.entity.AttendanceUnitEntity
 import com.agupta07505.attendsmartly.data.local.entity.SubjectEntity
 import com.agupta07505.attendsmartly.data.local.entity.TimetableEntryEntity
+import com.agupta07505.attendsmartly.domain.calculator.AutoAttendanceWindowHelper
 import com.agupta07505.attendsmartly.domain.model.AttendanceStatus
 import com.agupta07505.attendsmartly.util.DateUtils
 
@@ -194,6 +195,8 @@ fun ClassCard(
                             }
                         } else if (hasLocation) {
                             val radius = timetableEntry.locationRadiusMeters.takeIf { it > 0 } ?: subject.locationRadiusMeters
+                            val customWindow = AutoAttendanceWindowHelper.resolveCheckWindow(timetableEntry, 5)
+                                ?.takeIf { it.hasCustomWindow }
                             Surface(
                                 shape = RoundedCornerShape(6.dp),
                                 color = MaterialTheme.colorScheme.surfaceVariant
@@ -210,10 +213,16 @@ fun ClassCard(
                                         tint = MaterialTheme.colorScheme.primary
                                     )
                                     Text(
-                                        text = "${radius}m",
+                                        text = if (customWindow != null) {
+                                            "${radius}m • ${customWindow.windowStart}-${customWindow.windowEnd}"
+                                        } else {
+                                            "${radius}m"
+                                        },
                                         style = MaterialTheme.typography.labelSmall,
                                         fontWeight = FontWeight.Bold,
                                         fontSize = 9.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }

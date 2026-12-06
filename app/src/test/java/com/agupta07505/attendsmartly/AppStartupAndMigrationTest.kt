@@ -54,6 +54,51 @@ class AppStartupAndMigrationTest {
         assertEquals("No new ALTER TABLE queries should be run on second migration", queryCountBefore, executedQueries.size)
     }
 
+    @Test
+    fun testMigration2To3AddsAutoMarkWindowColumns() {
+        val tables = mutableMapOf(
+            "timetable_entries" to mutableSetOf(
+                "id", "subjectId", "dayOfWeek", "startTime", "endTime",
+                "latitude", "longitude", "locationRadiusMeters"
+            )
+        )
+        val executedQueries = mutableListOf<String>()
+        val dbProxy = createMockDb(tables, executedQueries)
+
+        AppDatabase.MIGRATION_2_3.migrate(dbProxy)
+
+        assertTrue(tables["timetable_entries"]!!.contains("autoMarkWindowStart"))
+        assertTrue(tables["timetable_entries"]!!.contains("autoMarkWindowEnd"))
+        assertTrue(tables["timetable_entries"]!!.contains("autoMarkRequiredMinutes"))
+
+        val queryCountBefore = executedQueries.size
+        AppDatabase.MIGRATION_2_3.migrate(dbProxy)
+        assertEquals("MIGRATION_2_3 must be idempotent", queryCountBefore, executedQueries.size)
+    }
+
+    @Test
+    fun testMigration1To3CombinedIsIdempotent() {
+        val tables = mutableMapOf(
+            "subjects" to mutableSetOf("id", "name", "code", "type"),
+            "timetable_entries" to mutableSetOf("id", "subjectId", "dayOfWeek"),
+            "attendance_sessions" to mutableSetOf("id", "subjectId", "sessionDate")
+        )
+        val executedQueries = mutableListOf<String>()
+        val dbProxy = createMockDb(tables, executedQueries)
+
+        AppDatabase.MIGRATION_1_3.migrate(dbProxy)
+
+        assertTrue(tables["subjects"]!!.contains("latitude"))
+        assertTrue(tables["attendance_sessions"]!!.contains("autoMarked"))
+        assertTrue(tables["timetable_entries"]!!.contains("autoMarkWindowStart"))
+        assertTrue(tables["timetable_entries"]!!.contains("autoMarkWindowEnd"))
+        assertTrue(tables["timetable_entries"]!!.contains("autoMarkRequiredMinutes"))
+
+        val queryCountBefore = executedQueries.size
+        AppDatabase.MIGRATION_1_3.migrate(dbProxy)
+        assertEquals("MIGRATION_1_3 must be idempotent", queryCountBefore, executedQueries.size)
+    }
+
     private fun createMockDb(
         tables: MutableMap<String, MutableSet<String>>,
         executedQueries: MutableList<String>

@@ -7,10 +7,12 @@
 
 package com.agupta07505.attendsmartly.data.repository
 
+import androidx.room.withTransaction
 import com.agupta07505.attendsmartly.data.local.dao.AttendanceDao
 import com.agupta07505.attendsmartly.data.local.dao.HolidayDao
 import com.agupta07505.attendsmartly.data.local.dao.SubjectDao
 import com.agupta07505.attendsmartly.data.local.dao.TimetableDao
+import com.agupta07505.attendsmartly.data.local.database.AppDatabase
 import com.agupta07505.attendsmartly.data.local.entity.*
 import com.agupta07505.attendsmartly.domain.model.AttendanceStatus
 import kotlinx.coroutines.flow.Flow
@@ -23,8 +25,18 @@ class AttendSmartlyRepository(
     private val subjectDao: SubjectDao,
     private val timetableDao: TimetableDao,
     private val attendanceDao: AttendanceDao,
-    private val holidayDao: HolidayDao
+    private val holidayDao: HolidayDao,
+    private val database: AppDatabase? = null
 ) {
+    /** Runs a suspend block inside a single Room database transaction when available. */
+    suspend fun <T> runInTransaction(block: suspend () -> T): T {
+        val db = database
+        return if (db != null) {
+            db.withTransaction { block() }
+        } else {
+            block()
+        }
+    }
     // Subjects
     val activeSubjects: Flow<List<SubjectEntity>> = subjectDao.getActiveSubjects()
     val allSubjects: Flow<List<SubjectEntity>> = subjectDao.getAllSubjects()

@@ -31,6 +31,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.agupta07505.attendsmartly.domain.model.ClassScheduleItem
+import com.agupta07505.attendsmartly.location.AutoAttendanceScheduler
+import com.agupta07505.attendsmartly.location.LocationAttendanceManager
+import com.agupta07505.attendsmartly.location.LocationCheckResult
 import com.agupta07505.attendsmartly.ui.components.AddExtraClassDialog
 import com.agupta07505.attendsmartly.ui.components.AttendanceProgressCard
 import com.agupta07505.attendsmartly.ui.components.ClassCard
@@ -106,18 +109,39 @@ fun HomeScreen(
     }
 
     val context = androidx.compose.ui.platform.LocalContext.current
+    var liveLocationResult by remember { mutableStateOf<LocationCheckResult?>(null) }
 
-    // Auto-attendance presence check when viewing Home screen during class time
-    LaunchedEffect(selectedDateIso, userPreferences.autoAttendanceEnabled) {
-        if (userPreferences.autoAttendanceEnabled && selectedDateIso == DateUtils.todayIso()) {
+    // Schedule today's window alarms & check presence ONLY when an unmarked class is inside its window
+    LaunchedEffect(
+        selectedDateIso,
+        todaySchedules,
+        userPreferences.autoAttendanceEnabled,
+        userPreferences.autoAttendanceDwellMinutes,
+        userPreferences.autoAttendanceBatteryMode
+    ) {
+        if (userPreferences.autoAttendanceEnabled) {
             try {
-                when (val result = com.agupta07505.attendsmartly.location.LocationAttendanceManager.checkOngoingClassPresence(context)) {
-                    is com.agupta07505.attendsmartly.location.LocationCheckResult.AutoMarked -> {
-                        snackbarHostState.showSnackbar("✅ Auto-marked Present for ${result.subjectName} (in classroom for 5 mins)")
-                    }
-                    else -> {}
+                AutoAttendanceScheduler.scheduleForToday(context)
+            } catch (_: Exception) {}
+        }
+
+        if (userPreferences.autoAttendanceEnabled &&
+            selectedDateIso == DateUtils.todayIso() &&
+            LocationAttendanceManager.hasActiveCheckWindowInSchedule(
+                context = context,
+                schedules = todaySchedules,
+                defaultDwellMinutes = userPreferences.autoAttendanceDwellMinutes
+            )
+        ) {
+            try {
+                val result = LocationAttendanceManager.checkOngoingClassPresence(context)
+                liveLocationResult = result
+                if (result is LocationCheckResult.AutoMarked) {
+                    snackbarHostState.showSnackbar("✅ Auto-marked Present for ${result.subjectName} (${result.dwellMinutes}m verified)")
                 }
             } catch (_: Exception) {}
+        } else {
+            liveLocationResult = null
         }
     }
 
@@ -343,6 +367,39 @@ fun HomeScreen(
                                         color = MaterialTheme.colorScheme.onErrorContainer
                                     )
                                 }
+                            }
+                        }
+                    }
+                }
+
+                // Live Auto-Attendance Verification Banner (only when actively dwelling in class)
+                val dwellingStatus = liveLocationResult as? LocationCheckResult.Dwelling
+                if (dwellingStatus != null && isSelectedDateInSemester) {
+                    item {
+                        val elapsedMins = (dwellingStatus.elapsedSeconds / 60L).toInt()
+                        val targetMins = ((dwellingStatus.targetSeconds + 59L) / 60L).toInt().coerceAtLeast(1)
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Icon(
+                                    Icons.Default.GpsFixed,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = "Verifying presence for ${dwellingStatus.subjectName}: ${elapsedMins}m / ${targetMins}m",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                                )
                             }
                         }
                     }

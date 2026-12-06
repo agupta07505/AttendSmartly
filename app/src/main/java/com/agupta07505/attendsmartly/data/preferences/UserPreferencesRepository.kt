@@ -44,7 +44,8 @@ data class UserPreferences(
     val geminiApiKey: String = "",
     val autoAttendanceEnabled: Boolean = true,
     val autoAttendanceDwellMinutes: Int = 5,
-    val autoAttendanceRadiusMeters: Int = 50
+    val autoAttendanceRadiusMeters: Int = 50,
+    val autoAttendanceBatteryMode: String = "ADAPTIVE" // "ADAPTIVE", "POWER_SAVER", "HIGH_ACCURACY"
 )
 
 class UserPreferencesRepository(private val context: Context) {
@@ -70,6 +71,7 @@ class UserPreferencesRepository(private val context: Context) {
         val AUTO_ATTENDANCE_ENABLED = booleanPreferencesKey("auto_attendance_enabled")
         val AUTO_ATTENDANCE_DWELL_MINUTES = intPreferencesKey("auto_attendance_dwell_minutes")
         val AUTO_ATTENDANCE_RADIUS_METERS = intPreferencesKey("auto_attendance_radius_meters")
+        val AUTO_ATTENDANCE_BATTERY_MODE = stringPreferencesKey("auto_attendance_battery_mode")
     }
 
     val userPreferencesFlow: Flow<UserPreferences> = context.dataStore.data
@@ -97,7 +99,8 @@ class UserPreferencesRepository(private val context: Context) {
                 geminiApiKey = preferences[PreferencesKeys.GEMINI_API_KEY] ?: "",
                 autoAttendanceEnabled = preferences[PreferencesKeys.AUTO_ATTENDANCE_ENABLED] ?: true,
                 autoAttendanceDwellMinutes = preferences[PreferencesKeys.AUTO_ATTENDANCE_DWELL_MINUTES] ?: 5,
-                autoAttendanceRadiusMeters = preferences[PreferencesKeys.AUTO_ATTENDANCE_RADIUS_METERS] ?: 50
+                autoAttendanceRadiusMeters = preferences[PreferencesKeys.AUTO_ATTENDANCE_RADIUS_METERS] ?: 50,
+                autoAttendanceBatteryMode = preferences[PreferencesKeys.AUTO_ATTENDANCE_BATTERY_MODE] ?: "ADAPTIVE"
             )
         }
 
@@ -207,6 +210,12 @@ class UserPreferencesRepository(private val context: Context) {
     suspend fun updateAutoAttendanceRadiusMeters(radius: Int) {
         context.dataStore.edit { preferences ->
             preferences[PreferencesKeys.AUTO_ATTENDANCE_RADIUS_METERS] = radius
+        }
+    }
+
+    suspend fun updateAutoAttendanceBatteryMode(mode: String) {
+        context.dataStore.edit { preferences ->
+            preferences[PreferencesKeys.AUTO_ATTENDANCE_BATTERY_MODE] = mode
         }
     }
 

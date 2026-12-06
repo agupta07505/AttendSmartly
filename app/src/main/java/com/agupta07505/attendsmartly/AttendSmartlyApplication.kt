@@ -36,7 +36,8 @@ class AttendSmartlyApplication : Application() {
                 subjectDao = database.subjectDao(),
                 timetableDao = database.timetableDao(),
                 attendanceDao = database.attendanceDao(),
-                holidayDao = database.holidayDao()
+                holidayDao = database.holidayDao(),
+                database = database
             )
         } catch (e: Throwable) {
             e.printStackTrace()

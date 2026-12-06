@@ -7,13 +7,23 @@
 
 package com.agupta07505.attendsmartly
 
+import com.agupta07505.attendsmartly.data.local.dao.AttendanceDao
+import com.agupta07505.attendsmartly.data.local.dao.HolidayDao
+import com.agupta07505.attendsmartly.data.local.dao.SubjectDao
+import com.agupta07505.attendsmartly.data.local.dao.TimetableDao
 import com.agupta07505.attendsmartly.data.local.entity.AttendanceSessionEntity
 import com.agupta07505.attendsmartly.data.local.entity.AttendanceUnitEntity
 import com.agupta07505.attendsmartly.data.local.entity.HolidayEntity
 import com.agupta07505.attendsmartly.data.local.entity.SubjectEntity
 import com.agupta07505.attendsmartly.data.local.entity.TimetableEntryEntity
+import com.agupta07505.attendsmartly.data.repository.AttendSmartlyRepository
 import com.agupta07505.attendsmartly.util.ExportImportUtils
 import com.google.gson.Gson
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -586,5 +596,278 @@ class ExportImportUtilsTest {
         assertEquals(50, sanitizedEntry.locationRadiusMeters)
 
         org.junit.Assert.assertFalse(sanitizedSession.autoMarked)
+    }
+
+    @Test
+    fun testSanitizeNormalizesLegacyTimesAndDates() {
+        val legacyEntry = TimetableEntryEntity(
+            id = 1,
+            subjectId = 1,
+            dayOfWeek = 1,
+            startTime = "9:00",
+            endTime = "2:30 PM",
+            startDate = "2026/8/5",
+            autoMarkWindowStart = "10:00",
+            autoMarkWindowEnd = "10:10",
+            autoMarkRequiredMinutes = 10
+        )
+        val sanitized = ExportImportUtils.sanitizeTimetableEntry(legacyEntry)
+        assertEquals("09:00", sanitized.startTime)
+        assertEquals("14:30", sanitized.endTime)
+        assertEquals("2026-08-05", sanitized.startDate)
+        assertEquals("10:00", sanitized.autoMarkWindowStart)
+        assertEquals("10:10", sanitized.autoMarkWindowEnd)
+        assertEquals(10, sanitized.autoMarkRequiredMinutes)
+    }
+
+    @Test
+    fun testRestoreLegacyBackupWithQuirkyTypesAndRepeatedRestoreIsIdempotent() = runBlocking {
+        val repo = createInMemoryRepository()
+
+        val legacyQuirkyJson = """
+            {
+              "version": 1,
+              "exportedAt": 1724140000000,
+              "subjects": [
+                {
+                  "id": 10,
+                  "name": "DAA",
+                  "type": "Lecture",
+                  "colorValue": "#FF2196F3",
+                  "targetPercentage": "75",
+                  "isArchived": 0
+                },
+                {
+                  "id": 11,
+                  "name": "DAA",
+                  "type": "Lab",
+                  "colorValue": 4283215696,
+                  "targetPercentage": null,
+                  "isArchived": "false"
+                }
+              ],
+              "timetableEntries": [
+                {
+                  "id": 100,
+                  "subjectId": 10,
+                  "dayOfWeek": 1,
+                  "startTime": "9:00",
+                  "endTime": "11:00",
+                  "attendanceUnitCount": 2,
+                  "isActive": 1
+                }
+              ],
+              "sessions": [
+                {
+                  "id": 200,
+                  "subjectId": 10,
+                  "timetableEntryId": 100,
+                  "sessionDate": "2026-08-18",
+                  "startTime": "09:00",
+                  "endTime": "11:00",
+                  "expectedUnitCount": 2,
+                  "notes": null,
+                  "isRescheduled": 0
+                }
+              ],
+              "units": [
+                { "id": 300, "sessionId": 200, "unitIndex": 0, "status": "PRESENT" },
+                { "id": 301, "sessionId": 200, "unitIndex": 1, "status": null }
+              ],
+              "holidays": [
+                { "id": 400, "date": "2026-08-15", "title": "Independence Day", "notes": null }
+              ]
+            }
+        """.trimIndent()
+
+        val (ok1, _) = ExportImportUtils.restoreFromJson(legacyQuirkyJson, repo)
+        assertTrue("First restore should succeed", ok1)
+        assertEquals(2, repo.allSubjects.first().size) // Lecture & Lab must stay separate
+        assertEquals(1, repo.allTimetableEntries.first().size)
+        assertEquals(1, repo.allSessions.first().size)
+        assertEquals(2, repo.allUnits.first().size)
+        assertEquals(1, repo.allHolidays.first().size)
+
+        // Second restore of the same backup should NOT duplicate timetable entries or holidays
+        val (ok2, _) = ExportImportUtils.restoreFromJson(legacyQuirkyJson, repo)
+        assertTrue("Second restore should succeed", ok2)
+        assertEquals(2, repo.allSubjects.first().size)
+        assertEquals(1, repo.allTimetableEntries.first().size)
+        assertEquals(1, repo.allSessions.first().size)
+        assertEquals(2, repo.allUnits.first().size)
+        assertEquals(1, repo.allHolidays.first().size)
+    }
+
+    @Test
+    fun testRestoreRepoHelperBackupFileEndToEnd() = runBlocking {
+        val candidates = listOf(
+            java.io.File("helper/AttendSmartly_backup.json"),
+            java.io.File("../helper/AttendSmartly_backup.json")
+        )
+        val backupFile = candidates.firstOrNull { it.exists() } ?: return@runBlocking
+        val repo = createInMemoryRepository()
+        val (ok, msg) = ExportImportUtils.restoreFromJson(backupFile.readText(), repo)
+        assertTrue("Helper backup restore failed: $msg", ok)
+        assertEquals(9, repo.allSubjects.first().size)
+        assertEquals(18, repo.allTimetableEntries.first().size)
+        assertTrue(repo.allSessions.first().isNotEmpty())
+        assertTrue(repo.allUnits.first().isNotEmpty())
+    }
+
+    private fun createInMemoryRepository(): AttendSmartlyRepository {
+        val subjects = MutableStateFlow<List<SubjectEntity>>(emptyList())
+        val entries = MutableStateFlow<List<TimetableEntryEntity>>(emptyList())
+        val sessions = MutableStateFlow<List<AttendanceSessionEntity>>(emptyList())
+        val units = MutableStateFlow<List<AttendanceUnitEntity>>(emptyList())
+        val holidays = MutableStateFlow<List<HolidayEntity>>(emptyList())
+
+        var nextSubId = 1L
+        var nextEntryId = 1L
+        var nextSessionId = 1L
+        var nextUnitId = 1L
+        var nextHolidayId = 1L
+
+        val subjectDao = object : SubjectDao {
+            override fun getActiveSubjects(): Flow<List<SubjectEntity>> = subjects.map { list -> list.filter { !it.isArchived } }
+            override fun getAllSubjects(): Flow<List<SubjectEntity>> = subjects
+            override fun getSubjectByIdFlow(id: Long): Flow<SubjectEntity?> = subjects.map { it.find { s -> s.id == id } }
+            override suspend fun getSubjectById(id: Long): SubjectEntity? = subjects.value.find { it.id == id }
+            override suspend fun insertSubject(subject: SubjectEntity): Long {
+                val id = if (subject.id > 0) subject.id else nextSubId++
+                val copy = subject.copy(id = id)
+                subjects.value = subjects.value.filterNot { it.id == id } + copy
+                return id
+            }
+            override suspend fun updateSubject(subject: SubjectEntity) {
+                subjects.value = subjects.value.map { if (it.id == subject.id) subject else it }
+            }
+            override suspend fun setArchivedStatus(id: Long, isArchived: Boolean) {
+                subjects.value = subjects.value.map { if (it.id == id) it.copy(isArchived = isArchived) else it }
+            }
+            override suspend fun deleteSubject(subject: SubjectEntity) = deleteSubjectById(subject.id)
+            override suspend fun deleteSubjectById(id: Long) {
+                subjects.value = subjects.value.filterNot { it.id == id }
+            }
+        }
+
+        val timetableDao = object : TimetableDao {
+            override fun getAllActiveEntries(currentDate: String): Flow<List<TimetableEntryEntity>> = entries.map { list ->
+                list.filter { it.isActive && (it.endDate.isBlank() || it.endDate >= currentDate) }
+            }
+            override fun getAllActiveEntriesRaw(): Flow<List<TimetableEntryEntity>> = entries.map { it.filter { e -> e.isActive } }
+            override fun getAllEntries(): Flow<List<TimetableEntryEntity>> = entries
+            override fun getEntriesForDay(dayOfWeek: Int, currentDate: String): Flow<List<TimetableEntryEntity>> =
+                entries.map { it.filter { e -> e.dayOfWeek == dayOfWeek && e.isActive } }
+            override fun getEntriesForDayAndDate(dayOfWeek: Int, date: String): Flow<List<TimetableEntryEntity>> =
+                entries.map { it.filter { e -> e.dayOfWeek == dayOfWeek && e.isActive } }
+            override fun getEntriesForSubject(subjectId: Long): Flow<List<TimetableEntryEntity>> =
+                entries.map { it.filter { e -> e.subjectId == subjectId } }
+            override suspend fun getEntryById(id: Long): TimetableEntryEntity? = entries.value.find { it.id == id }
+            override suspend fun insertEntry(entry: TimetableEntryEntity): Long {
+                val id = if (entry.id > 0) entry.id else nextEntryId++
+                val copy = entry.copy(id = id)
+                entries.value = entries.value.filterNot { it.id == id } + copy
+                return id
+            }
+            override suspend fun insertEntries(newEntries: List<TimetableEntryEntity>): List<Long> = newEntries.map { insertEntry(it) }
+            override suspend fun updateEntry(entry: TimetableEntryEntity) {
+                entries.value = entries.value.map { if (it.id == entry.id) entry else it }
+            }
+            override suspend fun updateEntries(updatedEntries: List<TimetableEntryEntity>) {
+                updatedEntries.forEach { updateEntry(it) }
+            }
+            override suspend fun deleteEntry(entry: TimetableEntryEntity) = deleteEntryById(entry.id)
+            override suspend fun deleteEntryById(id: Long) {
+                entries.value = entries.value.filterNot { it.id == id }
+            }
+            override suspend fun endActiveTimetableEntries(endDate: String, updatedAt: Long) {
+                entries.value = entries.value.map { if (it.isActive && (it.endDate.isBlank() || it.endDate > endDate)) it.copy(endDate = endDate) else it }
+            }
+            override suspend fun setEntryEndDate(id: Long, endDate: String, updatedAt: Long) {
+                entries.value = entries.value.map { if (it.id == id) it.copy(endDate = endDate) else it }
+            }
+            override suspend fun deleteAllEntries() {
+                entries.value = emptyList()
+            }
+        }
+
+        val attendanceDao = object : AttendanceDao {
+            override fun getSessionsForDate(date: String): Flow<List<AttendanceSessionEntity>> =
+                sessions.map { it.filter { s -> s.sessionDate == date } }
+            override suspend fun getSessionForSubjectAndDate(subjectId: Long, date: String): AttendanceSessionEntity? =
+                sessions.value.firstOrNull { it.subjectId == subjectId && it.sessionDate == date }
+            override suspend fun getSessionForSubjectDateAndTime(subjectId: Long, date: String, startTime: String): AttendanceSessionEntity? =
+                sessions.value.firstOrNull { it.subjectId == subjectId && it.sessionDate == date && it.startTime == startTime }
+            override suspend fun getSessionForTimetableAndDate(timetableEntryId: Long, date: String): AttendanceSessionEntity? =
+                sessions.value.firstOrNull { it.timetableEntryId == timetableEntryId && it.sessionDate == date }
+            override fun getSessionsForSubject(subjectId: Long): Flow<List<AttendanceSessionEntity>> =
+                sessions.map { it.filter { s -> s.subjectId == subjectId } }
+            override fun getAllSessions(): Flow<List<AttendanceSessionEntity>> = sessions
+            override suspend fun getSessionById(sessionId: Long): AttendanceSessionEntity? = sessions.value.find { it.id == sessionId }
+            override suspend fun insertSession(session: AttendanceSessionEntity): Long {
+                val id = if (session.id > 0) session.id else nextSessionId++
+                val copy = session.copy(id = id)
+                sessions.value = sessions.value.filterNot { it.id == id } + copy
+                return id
+            }
+            override suspend fun updateSession(session: AttendanceSessionEntity) {
+                sessions.value = sessions.value.map { if (it.id == session.id) session else it }
+            }
+            override suspend fun deleteSession(session: AttendanceSessionEntity) = deleteSessionById(session.id)
+            override suspend fun deleteSessionById(sessionId: Long) {
+                sessions.value = sessions.value.filterNot { it.id == sessionId }
+                deleteUnitsForSession(sessionId)
+            }
+            override suspend fun getSessionsForTimetableEntry(timetableEntryId: Long): List<AttendanceSessionEntity> =
+                sessions.value.filter { it.timetableEntryId == timetableEntryId }
+            override suspend fun getSessionsForTimetableEntryFromDate(timetableEntryId: Long, fromDate: String): List<AttendanceSessionEntity> =
+                sessions.value.filter { it.timetableEntryId == timetableEntryId && it.sessionDate >= fromDate }
+            override fun getUnitsForSessionFlow(sessionId: Long): Flow<List<AttendanceUnitEntity>> =
+                units.map { it.filter { u -> u.sessionId == sessionId }.sortedBy { u -> u.unitIndex } }
+            override suspend fun getUnitsForSession(sessionId: Long): List<AttendanceUnitEntity> =
+                units.value.filter { it.sessionId == sessionId }.sortedBy { it.unitIndex }
+            override fun getAllUnitsForSubject(subjectId: Long): Flow<List<AttendanceUnitEntity>> = units.map { list ->
+                val ids = sessions.value.filter { it.subjectId == subjectId }.map { it.id }.toSet()
+                list.filter { ids.contains(it.sessionId) }
+            }
+            override fun getAllUnits(): Flow<List<AttendanceUnitEntity>> = units
+            override suspend fun getUnitById(unitId: Long): AttendanceUnitEntity? = units.value.find { it.id == unitId }
+            override suspend fun insertUnit(unit: AttendanceUnitEntity): Long {
+                val id = if (unit.id > 0) unit.id else nextUnitId++
+                val copy = unit.copy(id = id)
+                units.value = units.value.filterNot { it.id == id } + copy
+                return id
+            }
+            override suspend fun insertUnits(newUnits: List<AttendanceUnitEntity>): List<Long> = newUnits.map { insertUnit(it) }
+            override suspend fun updateUnit(unit: AttendanceUnitEntity) {
+                units.value = units.value.map { if (it.id == unit.id) unit else it }
+            }
+            override suspend fun updateUnits(updatedUnits: List<AttendanceUnitEntity>) {
+                updatedUnits.forEach { updateUnit(it) }
+            }
+            override suspend fun deleteUnit(unit: AttendanceUnitEntity) {
+                units.value = units.value.filterNot { it.id == unit.id }
+            }
+            override suspend fun deleteUnitsForSession(sessionId: Long) {
+                units.value = units.value.filterNot { it.sessionId == sessionId }
+            }
+        }
+
+        val holidayDao = object : HolidayDao {
+            override fun getAllHolidays(): Flow<List<HolidayEntity>> = holidays
+            override suspend fun getHolidayByDate(date: String): HolidayEntity? = holidays.value.firstOrNull { it.date == date }
+            override suspend fun insertHoliday(holiday: HolidayEntity): Long {
+                val id = if (holiday.id > 0) holiday.id else nextHolidayId++
+                val copy = holiday.copy(id = id)
+                holidays.value = holidays.value.filterNot { it.id == id } + copy
+                return id
+            }
+            override suspend fun deleteHoliday(holiday: HolidayEntity) = deleteHolidayById(holiday.id)
+            override suspend fun deleteHolidayById(id: Long) {
+                holidays.value = holidays.value.filterNot { it.id == id }
+            }
+        }
+
+        return AttendSmartlyRepository(subjectDao, timetableDao, attendanceDao, holidayDao)
     }
 }
