@@ -868,12 +868,16 @@ class ExportImportUtilsTest {
 
         val summaryCsv = ExportImportUtils.exportToCsv(repo)
         // Only Dec 19 (Present) & Dec 23 (Absent) should count: Conducted=2, Present=1, Absent=1, 50.0%
-        assertTrue(summaryCsv.contains("Algorithms,CS301,Lecture,2,1,1,0,0,50.00%,"))
+        assertTrue(summaryCsv.contains("\"Algorithms\",\"CS301\",\"Lecture\",2,1,1,0,0,50.00%,"))
 
         val detailedCsv = ExportImportUtils.exportDetailedReportToCsv(repo, subjectId = subId)
         assertTrue(detailedCsv.contains("Holiday (Winter Break)"))
         assertTrue(detailedCsv.contains("Holiday: Winter Break (Not counted)"))
-        assertTrue(detailedCsv.contains("Summary,Conducted: 2,Present: 1,Absent: 1,Cancelled: 0,Event Attended: 0,Attendance: 50.00%,Target: 75%"))
+        assertTrue(
+            detailedCsv.contains(
+                "\"Summary\",\"Conducted: 2\",\"Present: 1\",\"Absent: 1\",\"Cancelled: 0\",\"Event Attended: 0\",\"Attendance: 50.00%\",\"Target: 75%\""
+            )
+        )
 
         // JSON export + double restore should preserve endDate without duplicating holidays
         val json = ExportImportUtils.exportToJson(repo)
