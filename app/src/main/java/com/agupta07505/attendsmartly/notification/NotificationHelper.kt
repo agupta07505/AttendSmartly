@@ -146,7 +146,8 @@ object NotificationHelper {
         teacher: String = "",
         durationMinutes: Int = 60,
         unitCount: Int = 1,
-        minutesBefore: Int = 10
+        minutesBefore: Int = 10,
+        scheduledDate: String = ""
     ) {
         val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
         val intent = Intent(context, ReminderNotificationReceiver::class.java).apply {
@@ -159,6 +160,9 @@ object NotificationHelper {
             putExtra(ReminderNotificationReceiver.EXTRA_DURATION, durationMinutes)
             putExtra(ReminderNotificationReceiver.EXTRA_UNIT_COUNT, unitCount)
             putExtra(ReminderNotificationReceiver.EXTRA_MINUTES_BEFORE, minutesBefore)
+            if (scheduledDate.isNotBlank()) {
+                putExtra(ReminderNotificationReceiver.EXTRA_SCHEDULED_DATE, scheduledDate)
+            }
         }
         val pendingIntent = PendingIntent.getBroadcast(
             context,
@@ -176,6 +180,35 @@ object NotificationHelper {
         } catch (e: Exception) {
             e.printStackTrace()
         }
+    }
+
+    /**
+     * Cancels any scheduled reminder alarm and removes an existing reminder notification
+     * once a class is already marked, rescheduled, or no longer eligible.
+     */
+    fun cancelClassReminder(context: Context, timetableEntryId: Long) {
+        if (timetableEntryId <= 0L) return
+        try {
+            val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+            val intent = Intent(context, ReminderNotificationReceiver::class.java).apply {
+                action = ReminderNotificationReceiver.ACTION_TRIGGER_REMINDER
+            }
+            val pendingIntent = PendingIntent.getBroadcast(
+                context,
+                timetableEntryId.toInt(),
+                intent,
+                PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE
+            )
+            if (pendingIntent != null) {
+                alarmManager.cancel(pendingIntent)
+                pendingIntent.cancel()
+            }
+        } catch (_: Exception) {}
+
+        try {
+            val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            manager.cancel(timetableEntryId.toInt())
+        } catch (_: Exception) {}
     }
 
     fun showAutoAttendanceNotification(

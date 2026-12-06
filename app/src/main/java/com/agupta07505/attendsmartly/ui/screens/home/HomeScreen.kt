@@ -32,10 +32,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.agupta07505.attendsmartly.data.local.entity.EventEntity
+import com.agupta07505.attendsmartly.domain.model.AttendanceStatus
 import com.agupta07505.attendsmartly.domain.model.ClassScheduleItem
 import com.agupta07505.attendsmartly.location.AutoAttendanceScheduler
 import com.agupta07505.attendsmartly.location.LocationAttendanceManager
 import com.agupta07505.attendsmartly.location.LocationCheckResult
+import com.agupta07505.attendsmartly.notification.NotificationHelper
 import com.agupta07505.attendsmartly.ui.components.AddEditEventDialog
 import com.agupta07505.attendsmartly.ui.components.AddExtraClassDialog
 import com.agupta07505.attendsmartly.ui.components.AttendanceProgressCard
@@ -606,6 +608,9 @@ fun HomeScreen(
                             onMarkPresent = {
                                 if (isSelectedDateInSemester) {
                                     viewModel.markPresent(item)
+                                    if (selectedDateIso == DateUtils.todayIso()) {
+                                        NotificationHelper.cancelClassReminder(context, item.timetableEntry.id)
+                                    }
                                 } else {
                                     scope.launch {
                                         snackbarHostState.showSnackbar("Cannot mark attendance outside semester range.")
@@ -615,6 +620,9 @@ fun HomeScreen(
                             onMarkAbsent = {
                                 if (isSelectedDateInSemester) {
                                     viewModel.markAbsent(item)
+                                    if (selectedDateIso == DateUtils.todayIso()) {
+                                        NotificationHelper.cancelClassReminder(context, item.timetableEntry.id)
+                                    }
                                 } else {
                                     scope.launch {
                                         snackbarHostState.showSnackbar("Cannot mark attendance outside semester range.")
@@ -624,6 +632,9 @@ fun HomeScreen(
                             onMarkBunked = {
                                 if (isSelectedDateInSemester) {
                                     viewModel.markBunked(item)
+                                    if (selectedDateIso == DateUtils.todayIso()) {
+                                        NotificationHelper.cancelClassReminder(context, item.timetableEntry.id)
+                                    }
                                 } else {
                                     scope.launch {
                                         snackbarHostState.showSnackbar("Cannot mark attendance outside semester range.")
@@ -633,6 +644,9 @@ fun HomeScreen(
                             onMarkCancelled = {
                                 if (isSelectedDateInSemester) {
                                     viewModel.markCancelled(item)
+                                    if (selectedDateIso == DateUtils.todayIso()) {
+                                        NotificationHelper.cancelClassReminder(context, item.timetableEntry.id)
+                                    }
                                 } else {
                                     scope.launch {
                                         snackbarHostState.showSnackbar("Cannot mark attendance outside semester range.")
@@ -727,10 +741,16 @@ fun HomeScreen(
             onUnitStatusChange = { unitId, newStatus ->
                 if (item.session != null) {
                     viewModel.updateUnitStatus(item.session.id, unitId, newStatus)
+                    if (newStatus != AttendanceStatus.UNMARKED && selectedDateIso == DateUtils.todayIso()) {
+                        NotificationHelper.cancelClassReminder(context, item.timetableEntry.id)
+                    }
                 }
             },
             onMarkAllStatus = { status ->
                 viewModel.markAllSessionStatus(item, status)
+                if (status != AttendanceStatus.UNMARKED && selectedDateIso == DateUtils.todayIso()) {
+                    NotificationHelper.cancelClassReminder(context, item.timetableEntry.id)
+                }
             },
             onResetSession = {
                 viewModel.resetSession(item)
@@ -758,6 +778,9 @@ fun HomeScreen(
                     unitCount = unitCount,
                     reason = reason
                 )
+                if (selectedDateIso == DateUtils.todayIso()) {
+                    NotificationHelper.cancelClassReminder(context, classItem.timetableEntry.id)
+                }
                 reschedulingItem = null
                 scope.launch {
                     snackbarHostState.showSnackbar("Class rescheduled to ${DateUtils.formatDateToHuman(newDate)}")
@@ -783,6 +806,9 @@ fun HomeScreen(
                     unitCount = unitCount,
                     reason = reason
                 )
+                if (selectedDateIso == DateUtils.todayIso()) {
+                    NotificationHelper.cancelClassReminder(context, classItem.timetableEntry.id)
+                }
                 showGeneralRescheduleDialog = false
                 scope.launch {
                     snackbarHostState.showSnackbar("Class rescheduled to ${DateUtils.formatDateToHuman(newDate)}")

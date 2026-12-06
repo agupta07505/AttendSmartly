@@ -61,7 +61,7 @@ class ReminderWorker(
 
             val dayOfWeek = DateUtils.getDayOfWeekInt(todayIso)
 
-            val activeTimetable = repository.getTimetableForDay(dayOfWeek, todayIso).first()
+            val activeTimetable = repository.getTimetableForDayAndDate(dayOfWeek, todayIso).first()
             val now = LocalTime.now()
             val today = LocalDate.now()
 
@@ -69,6 +69,12 @@ class ReminderWorker(
                 for (entry in activeTimetable) {
                     val subject = repository.getSubjectById(entry.subjectId) ?: continue
                     if (subject.isArchived) continue
+
+                    // Only remind for classes that are completely unmarked today
+                    if (!repository.isClassUnmarkedForReminder(entry.id, todayIso)) {
+                        NotificationHelper.cancelClassReminder(context, entry.id)
+                        continue
+                    }
 
                     val reminderMins = if (entry.reminderMinutes > 0) {
                         entry.reminderMinutes
@@ -103,7 +109,8 @@ class ReminderWorker(
                             teacher = teacher,
                             durationMinutes = durationMins,
                             unitCount = entry.attendanceUnitCount,
-                            minutesBefore = reminderMins
+                            minutesBefore = reminderMins,
+                            scheduledDate = todayIso
                         )
                     } else if (!now.isBefore(reminderTime) && now.isBefore(classStartTime)) {
                         // Fallback: If now is within 0..2 minutes past reminderTime, show notification directly

@@ -547,6 +547,43 @@ class AttendSmartlyRepository(
     suspend fun insertHoliday(holiday: HolidayEntity): Long = holidayDao.insertHoliday(holiday)
     suspend fun deleteHoliday(id: Long) = holidayDao.deleteHolidayById(id)
 
+    /**
+     * Returns true ONLY when the class for [timetableEntryId] on [dateIso] is active, not a holiday,
+     * not rescheduled away, not covered by an event, and has no units already marked
+     * (Present, Absent, Bunked, Cancelled, or Event Attended).
+     */
+    suspend fun isClassUnmarkedForReminder(
+        timetableEntryId: Long,
+        dateIso: String = DateUtils.todayIso()
+    ): Boolean {
+        if (timetableEntryId <= 0L) return false
+        if (holidayDao.getHolidayByDate(dateIso) != null) return false
+
+        val entry = timetableDao.getEntryById(timetableEntryId) ?: return false
+        if (!entry.isActive) return false
+        if (entry.startDate.isNotBlank() && dateIso < entry.startDate) return false
+        if (entry.endDate.isNotBlank() && dateIso > entry.endDate) return false
+
+        val subject = subjectDao.getSubjectById(entry.subjectId) ?: return false
+        if (subject.isArchived) return false
+
+        val sessions = attendanceDao.getSessionsForDate(dateIso).first()
+        val matchingSession = sessions.find {
+            (it.timetableEntryId != null && it.timetableEntryId == entry.id) ||
+                (it.subjectId == entry.subjectId && it.startTime == entry.startTime)
+        }
+
+        if (matchingSession == null) {
+            val events = eventDao?.getEventsForDateSync(dateIso).orEmpty()
+            return EventOverlapHelper.findOverlappingEvent(entry.startTime, entry.endTime, events) == null
+        }
+
+        if (matchingSession.rescheduledToDate != null) return false
+
+        val units = attendanceDao.getUnitsForSession(matchingSession.id)
+        return units.none { it.status != AttendanceStatus.UNMARKED.name }
+    }
+
     // Events (OD / Special Attendance Events)
     val allEvents: Flow<List<EventEntity>> = eventDao?.getAllEvents() ?: flowOf(emptyList())
     fun getEventsForDate(dateStr: String): Flow<List<EventEntity>> = eventDao?.getEventsForDate(dateStr) ?: flowOf(emptyList())

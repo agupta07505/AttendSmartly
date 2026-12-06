@@ -127,7 +127,19 @@ class ReminderNotificationReceiver : BroadcastReceiver() {
                 CoroutineScope(Dispatchers.IO).launch {
                     try {
                         val prefs = userPrefsRepo.userPreferencesFlow.first()
-                        if (prefs.notificationsEnabled) {
+                        val todayIso = DateUtils.todayIso()
+                        val scheduledDate = intent.getStringExtra(EXTRA_SCHEDULED_DATE)
+                        val isOutOfSemester = prefs.trackBySemester && (
+                            (prefs.semesterStartDate.isNotBlank() && todayIso < prefs.semesterStartDate) ||
+                                (prefs.semesterEndDate.isNotBlank() && todayIso > prefs.semesterEndDate)
+                            )
+
+                        val isStillEligible = prefs.notificationsEnabled &&
+                            !isOutOfSemester &&
+                            (scheduledDate == null || scheduledDate == todayIso) &&
+                            (timetableEntryId <= 0L || repository.isClassUnmarkedForReminder(timetableEntryId, todayIso))
+
+                        if (isStillEligible) {
                             val subjectName = intent.getStringExtra(EXTRA_SUBJECT_NAME) ?: "Class"
                             val startTime = intent.getStringExtra(EXTRA_START_TIME) ?: ""
                             val room = intent.getStringExtra(EXTRA_ROOM) ?: ""
@@ -148,6 +160,8 @@ class ReminderNotificationReceiver : BroadcastReceiver() {
                                 unitCount = unitCount,
                                 minutesBefore = minutesBefore
                             )
+                        } else if (timetableEntryId > 0L) {
+                            NotificationHelper.cancelClassReminder(context, timetableEntryId)
                         }
                     } finally {
                         pendingResult.finish()
@@ -176,5 +190,6 @@ class ReminderNotificationReceiver : BroadcastReceiver() {
         const val EXTRA_DURATION = "extra_duration"
         const val EXTRA_UNIT_COUNT = "extra_unit_count"
         const val EXTRA_MINUTES_BEFORE = "extra_minutes_before"
+        const val EXTRA_SCHEDULED_DATE = "extra_scheduled_date"
     }
 }
