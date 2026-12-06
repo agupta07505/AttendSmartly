@@ -33,7 +33,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.agupta07505.attendsmartly.data.local.entity.EventEntity
 import com.agupta07505.attendsmartly.data.local.entity.HolidayEntity
-import com.agupta07505.attendsmartly.domain.model.AttendanceStatus
 import com.agupta07505.attendsmartly.domain.model.ClassScheduleItem
 import com.agupta07505.attendsmartly.location.AutoAttendanceScheduler
 import com.agupta07505.attendsmartly.location.LocationAttendanceManager
@@ -43,8 +42,9 @@ import com.agupta07505.attendsmartly.ui.components.AddEditEventDialog
 import com.agupta07505.attendsmartly.ui.components.AddEditHolidayDialog
 import com.agupta07505.attendsmartly.ui.components.AddExtraClassDialog
 import com.agupta07505.attendsmartly.ui.components.AttendanceProgressCard
+import com.agupta07505.attendsmartly.ui.components.CircleInfoButton
 import com.agupta07505.attendsmartly.ui.components.ClassCard
-import com.agupta07505.attendsmartly.ui.components.EditUnitBottomSheet
+import com.agupta07505.attendsmartly.ui.components.ExpandableInfoCallout
 import com.agupta07505.attendsmartly.ui.components.RescheduleClassDialog
 import com.agupta07505.attendsmartly.ui.theme.StatusEventAttended
 import com.agupta07505.attendsmartly.util.DateUtils
@@ -87,6 +87,8 @@ fun HomeScreen(
     var showHolidayDialog by remember { mutableStateOf(false) }
     var holidayDialogInitialHoliday by remember { mutableStateOf<HolidayEntity?>(null) }
     var holidayToDelete by remember { mutableStateOf<HolidayEntity?>(null) }
+    var showHolidayBannerInfo by remember(selectedDateHoliday?.id) { mutableStateOf(false) }
+    var expandedEventBannerIds by remember { mutableStateOf(emptySet<Long>()) }
     var showFabMenu by remember { mutableStateOf(false) }
     var showDatePickerDialog by remember { mutableStateOf(false) }
 
@@ -468,82 +470,96 @@ fun HomeScreen(
                                 .fillMaxWidth()
                                 .testTag("home_holiday_banner")
                         ) {
-                            Row(
+                            Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(14.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    .padding(14.dp)
                             ) {
-                                Surface(
-                                    shape = CircleShape,
-                                    color = MaterialTheme.colorScheme.secondary.copy(alpha = 0.18f)
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.Top,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
-                                    Icon(
-                                        Icons.Default.BeachAccess,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.secondary,
-                                        modifier = Modifier
-                                            .padding(8.dp)
-                                            .size(20.dp)
-                                    )
-                                }
-                                Column(
-                                    modifier = Modifier.weight(1f),
-                                    verticalArrangement = Arrangement.spacedBy(2.dp)
-                                ) {
-                                    Text(
-                                        text = "Holiday: ${hol.title}",
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
-                                    Text(
-                                        text = rangeLabel,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.secondary,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
-                                    if (hol.notes.isNotBlank()) {
-                                        Text(
-                                            text = hol.notes,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                    Text(
-                                        text = "Class notifications & auto check-in paused • Classes not counted as Present/Absent.",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                                Row {
-                                    IconButton(
-                                        onClick = {
-                                            holidayDialogInitialHoliday = hol
-                                            showHolidayDialog = true
-                                        },
-                                        modifier = Modifier.size(34.dp)
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = MaterialTheme.colorScheme.secondary.copy(alpha = 0.18f)
                                     ) {
                                         Icon(
-                                            Icons.Default.Edit,
-                                            contentDescription = "Edit Holiday",
+                                            Icons.Default.BeachAccess,
+                                            contentDescription = null,
                                             tint = MaterialTheme.colorScheme.secondary,
-                                            modifier = Modifier.size(18.dp)
+                                            modifier = Modifier
+                                                .padding(8.dp)
+                                                .size(20.dp)
                                         )
                                     }
-                                    IconButton(
-                                        onClick = { holidayToDelete = hol },
-                                        modifier = Modifier.size(34.dp)
+                                    Column(
+                                        modifier = Modifier.weight(1f),
+                                        verticalArrangement = Arrangement.spacedBy(2.dp)
                                     ) {
-                                        Icon(
-                                            Icons.Default.Delete,
-                                            contentDescription = "Delete Holiday",
-                                            tint = MaterialTheme.colorScheme.error,
-                                            modifier = Modifier.size(18.dp)
+                                        Text(
+                                            text = "Holiday: ${hol.title}",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                        Text(
+                                            text = rangeLabel,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.secondary,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                        if (hol.notes.isNotBlank()) {
+                                            Text(
+                                                text = hol.notes,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                                    ) {
+                                        IconButton(
+                                            onClick = {
+                                                holidayDialogInitialHoliday = hol
+                                                showHolidayDialog = true
+                                            },
+                                            modifier = Modifier.size(30.dp)
+                                        ) {
+                                            Icon(
+                                                Icons.Default.Edit,
+                                                contentDescription = "Edit Holiday",
+                                                tint = MaterialTheme.colorScheme.secondary,
+                                                modifier = Modifier.size(17.dp)
+                                            )
+                                        }
+                                        IconButton(
+                                            onClick = { holidayToDelete = hol },
+                                            modifier = Modifier.size(30.dp)
+                                        ) {
+                                            Icon(
+                                                Icons.Default.Delete,
+                                                contentDescription = "Delete Holiday",
+                                                tint = MaterialTheme.colorScheme.error,
+                                                modifier = Modifier.size(17.dp)
+                                            )
+                                        }
+                                        Spacer(Modifier.width(2.dp))
+                                        CircleInfoButton(
+                                            expanded = showHolidayBannerInfo,
+                                            onClick = { showHolidayBannerInfo = !showHolidayBannerInfo },
+                                            tint = MaterialTheme.colorScheme.secondary,
+                                            contentDescriptionText = "Holiday details"
                                         )
                                     }
                                 }
+                                ExpandableInfoCallout(
+                                    visible = showHolidayBannerInfo,
+                                    text = "Class reminder notifications and auto check-in pause during this holiday (inclusive of start & end dates), and classes are not counted as Present or Absent.",
+                                    accentColor = MaterialTheme.colorScheme.secondary
+                                )
                             }
                         }
                     }
@@ -555,94 +571,115 @@ fun HomeScreen(
                         items = selectedDateEvents,
                         key = { index, ev -> "event_${ev.id}_$index" }
                     ) { _, ev ->
+                        val isEventInfoExpanded = ev.id in expandedEventBannerIds
                         Surface(
                             shape = RoundedCornerShape(16.dp),
                             color = StatusEventAttended.copy(alpha = 0.12f),
                             border = BorderStroke(1.dp, StatusEventAttended.copy(alpha = 0.4f)),
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Row(
+                            Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(14.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    .padding(14.dp)
                             ) {
-                                Surface(
-                                    shape = CircleShape,
-                                    color = StatusEventAttended.copy(alpha = 0.2f)
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.Top,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
-                                    Icon(
-                                        Icons.Default.EmojiEvents,
-                                        contentDescription = null,
-                                        tint = StatusEventAttended,
-                                        modifier = Modifier
-                                            .padding(8.dp)
-                                            .size(20.dp)
-                                    )
-                                }
-                                Column(
-                                    modifier = Modifier.weight(1f),
-                                    verticalArrangement = Arrangement.spacedBy(2.dp)
-                                ) {
-                                    Text(
-                                        text = ev.title,
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
-                                    Text(
-                                        text = "${DateUtils.formatTime(ev.startTime)} – ${DateUtils.formatTime(ev.endTime)}${if (ev.location.isNotBlank()) " • ${ev.location}" else ""}",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = StatusEventAttended,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
-                                    val subInfo = listOfNotNull(
-                                        ev.organizer.takeIf { it.isNotBlank() }?.let { "Organizer: $it" },
-                                        ev.notes.takeIf { it.isNotBlank() }
-                                    )
-                                    if (subInfo.isNotEmpty()) {
-                                        Text(
-                                            text = subInfo.joinToString(" • "),
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                    Text(
-                                        text = "Overlapping classes marked Event Attended (excluded unless marked Present/Absent).",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                                Row {
-                                    IconButton(
-                                        onClick = {
-                                            eventDialogInitialEvent = ev
-                                            eventDialogDefaultStart = ev.startTime
-                                            eventDialogDefaultEnd = ev.endTime
-                                            showEventDialog = true
-                                        },
-                                        modifier = Modifier.size(34.dp)
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = StatusEventAttended.copy(alpha = 0.2f)
                                     ) {
                                         Icon(
-                                            Icons.Default.Edit,
-                                            contentDescription = "Edit Event",
+                                            Icons.Default.EmojiEvents,
+                                            contentDescription = null,
                                             tint = StatusEventAttended,
-                                            modifier = Modifier.size(18.dp)
+                                            modifier = Modifier
+                                                .padding(8.dp)
+                                                .size(20.dp)
                                         )
                                     }
-                                    IconButton(
-                                        onClick = { eventToDelete = ev },
-                                        modifier = Modifier.size(34.dp)
+                                    Column(
+                                        modifier = Modifier.weight(1f),
+                                        verticalArrangement = Arrangement.spacedBy(2.dp)
                                     ) {
-                                        Icon(
-                                            Icons.Default.Delete,
-                                            contentDescription = "Delete Event",
-                                            tint = MaterialTheme.colorScheme.error,
-                                            modifier = Modifier.size(18.dp)
+                                        Text(
+                                            text = ev.title,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                        Text(
+                                            text = "${DateUtils.formatTime(ev.startTime)} – ${DateUtils.formatTime(ev.endTime)}${if (ev.location.isNotBlank()) " • ${ev.location}" else ""}",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = StatusEventAttended,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                        val subInfo = listOfNotNull(
+                                            ev.organizer.takeIf { it.isNotBlank() }?.let { "Organizer: $it" },
+                                            ev.notes.takeIf { it.isNotBlank() }
+                                        )
+                                        if (subInfo.isNotEmpty()) {
+                                            Text(
+                                                text = subInfo.joinToString(" • "),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                                    ) {
+                                        IconButton(
+                                            onClick = {
+                                                eventDialogInitialEvent = ev
+                                                eventDialogDefaultStart = ev.startTime
+                                                eventDialogDefaultEnd = ev.endTime
+                                                showEventDialog = true
+                                            },
+                                            modifier = Modifier.size(30.dp)
+                                        ) {
+                                            Icon(
+                                                Icons.Default.Edit,
+                                                contentDescription = "Edit Event",
+                                                tint = StatusEventAttended,
+                                                modifier = Modifier.size(17.dp)
+                                            )
+                                        }
+                                        IconButton(
+                                            onClick = { eventToDelete = ev },
+                                            modifier = Modifier.size(30.dp)
+                                        ) {
+                                            Icon(
+                                                Icons.Default.Delete,
+                                                contentDescription = "Delete Event",
+                                                tint = MaterialTheme.colorScheme.error,
+                                                modifier = Modifier.size(17.dp)
+                                            )
+                                        }
+                                        Spacer(Modifier.width(2.dp))
+                                        CircleInfoButton(
+                                            expanded = isEventInfoExpanded,
+                                            onClick = {
+                                                expandedEventBannerIds = if (isEventInfoExpanded) {
+                                                    expandedEventBannerIds - ev.id
+                                                } else {
+                                                    expandedEventBannerIds + ev.id
+                                                }
+                                            },
+                                            tint = StatusEventAttended,
+                                            contentDescriptionText = "Event details"
                                         )
                                     }
                                 }
+                                ExpandableInfoCallout(
+                                    visible = isEventInfoExpanded,
+                                    text = "Overlapping classes are marked Event Attended and excluded from Present or Absent counts unless you mark them Present or Absent.",
+                                    accentColor = StatusEventAttended
+                                )
                             }
                         }
                     }
@@ -787,26 +824,11 @@ fun HomeScreen(
                                     activeSheetItem = item
                                 }
                             },
-                            onReschedule = {
-                                reschedulingItem = item
-                            },
                             onCancelReschedule = {
                                 viewModel.cancelReschedule(item)
                                 scope.launch {
                                     snackbarHostState.showSnackbar("Reschedule reverted.")
                                 }
-                            },
-                            onLogEvent = {
-                                if (item.matchedEvent != null) {
-                                    eventDialogInitialEvent = item.matchedEvent
-                                    eventDialogDefaultStart = item.matchedEvent.startTime
-                                    eventDialogDefaultEnd = item.matchedEvent.endTime
-                                } else {
-                                    eventDialogInitialEvent = null
-                                    eventDialogDefaultStart = item.timetableEntry.startTime
-                                    eventDialogDefaultEnd = item.timetableEntry.endTime
-                                }
-                                showEventDialog = true
                             },
                             defaultDwellMinutes = userPreferences.autoAttendanceDwellMinutes,
                             defaultCheckTiming = userPreferences.autoAttendanceCheckTiming,
@@ -857,35 +879,79 @@ fun HomeScreen(
         }
     }
 
-    // Bottom Sheet for Editing Units
+    // Bottom Sheet on Tapping Class Card (Event Details & Reschedule only)
     activeSheetItem?.let { item ->
-        EditUnitBottomSheet(
-            subjectName = item.subject.name,
-            units = item.units,
-            onUnitStatusChange = { unitId, newStatus ->
-                if (item.session != null) {
-                    viewModel.updateUnitStatus(item.session.id, unitId, newStatus)
-                    if (newStatus != AttendanceStatus.UNMARKED && selectedDateIso == DateUtils.todayIso()) {
-                        NotificationHelper.cancelClassReminder(context, item.timetableEntry.id)
+        ModalBottomSheet(
+            onDismissRequest = { activeSheetItem = null },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 28.dp)
+                    .testTag("class_options_bottom_sheet"),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = item.subject.name,
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "${DateUtils.formatTime(item.timetableEntry.startTime)} – ${DateUtils.formatTime(item.timetableEntry.endTime)} • ${item.subject.type}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
+                HorizontalDivider()
+
+                // Add / Edit Event Details
+                ClassActionOptionCard(
+                    title = if (item.matchedEvent != null) "Edit Event Details" else "Add Event Details",
+                    subtitle = if (item.matchedEvent != null) {
+                        "${item.matchedEvent.title} (${DateUtils.formatTime(item.matchedEvent.startTime)}–${DateUtils.formatTime(item.matchedEvent.endTime)})"
+                    } else {
+                        "Log an attended event for this class time"
+                    },
+                    icon = Icons.Default.EmojiEvents,
+                    iconTint = StatusEventAttended,
+                    iconContainerColor = StatusEventAttended.copy(alpha = 0.15f),
+                    testTagName = "sheet_action_event_details",
+                    onClick = {
+                        val target = item
+                        activeSheetItem = null
+                        if (target.matchedEvent != null) {
+                            eventDialogInitialEvent = target.matchedEvent
+                            eventDialogDefaultStart = target.matchedEvent.startTime
+                            eventDialogDefaultEnd = target.matchedEvent.endTime
+                        } else {
+                            eventDialogInitialEvent = null
+                            eventDialogDefaultStart = target.timetableEntry.startTime
+                            eventDialogDefaultEnd = target.timetableEntry.endTime
+                        }
+                        showEventDialog = true
                     }
-                }
-            },
-            onMarkAllStatus = { status ->
-                viewModel.markAllSessionStatus(item, status)
-                if (status != AttendanceStatus.UNMARKED && selectedDateIso == DateUtils.todayIso()) {
-                    NotificationHelper.cancelClassReminder(context, item.timetableEntry.id)
-                }
-            },
-            onResetSession = {
-                viewModel.resetSession(item)
-            },
-            onReschedule = {
-                val target = item
-                activeSheetItem = null
-                reschedulingItem = target
-            },
-            onDismiss = { activeSheetItem = null }
-        )
+                )
+
+                // Reschedule Class
+                ClassActionOptionCard(
+                    title = "Reschedule Class",
+                    subtitle = "Move this class to another date or time",
+                    icon = Icons.Default.EditCalendar,
+                    iconTint = MaterialTheme.colorScheme.primary,
+                    iconContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                    testTagName = "sheet_action_reschedule",
+                    onClick = {
+                        val target = item
+                        activeSheetItem = null
+                        reschedulingItem = target
+                    }
+                )
+            }
+        }
     }
 
     // Reschedule Dialog for a specific item
@@ -1124,5 +1190,64 @@ fun HomeScreen(
                 }
             }
         )
+    }
+}
+
+@Composable
+private fun ClassActionOptionCard(
+    title: String,
+    subtitle: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    iconTint: Color,
+    iconContainerColor: Color,
+    testTagName: String,
+    onClick: () -> Unit
+) {
+    OutlinedCard(
+        onClick = onClick,
+        shape = RoundedCornerShape(16.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag(testTagName)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Surface(
+                shape = CircleShape,
+                color = iconContainerColor,
+                modifier = Modifier.size(40.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = iconTint,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Icon(
+                imageVector = Icons.Default.ChevronRight,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
     }
 }

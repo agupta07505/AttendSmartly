@@ -67,7 +67,9 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.agupta07505.attendsmartly.data.local.entity.HolidayEntity
 import com.agupta07505.attendsmartly.ui.components.AddEditHolidayDialog
+import com.agupta07505.attendsmartly.ui.components.CircleInfoButton
 import com.agupta07505.attendsmartly.ui.components.ClassroomRadiusSelector
+import com.agupta07505.attendsmartly.ui.components.ExpandableInfoCallout
 import com.agupta07505.attendsmartly.ui.theme.PresetThemeColors
 import com.agupta07505.attendsmartly.ui.theme.parseColorHex
 
@@ -145,6 +147,7 @@ fun SettingsScreen(
     var showHolidayDialog by remember { mutableStateOf(false) }
     var holidayDialogInitialHoliday by remember { mutableStateOf<HolidayEntity?>(null) }
     var holidayToDelete by remember { mutableStateOf<HolidayEntity?>(null) }
+    var showHolidayCardInfo by remember { mutableStateOf(false) }
 
     val isCheckingUpdate by viewModel.isCheckingUpdate.collectAsState()
     val isBackupBusy by viewModel.isBackupBusy.collectAsState()
@@ -775,29 +778,46 @@ fun SettingsScreen(
                                                         fontWeight = FontWeight.Bold
                                                     )
                                                     Text(
-                                                        "Pause notifications & skip class counting",
+                                                        "Single days or date ranges",
                                                         style = MaterialTheme.typography.bodySmall,
                                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                                     )
                                                 }
                                             }
-                                            FilledTonalButton(
-                                                onClick = {
-                                                    holidayDialogInitialHoliday = null
-                                                    showHolidayDialog = true
-                                                },
-                                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                                                modifier = Modifier.testTag("settings_add_holiday_btn")
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
                                             ) {
-                                                Icon(
-                                                    Icons.Default.Add,
-                                                    contentDescription = null,
-                                                    modifier = Modifier.size(16.dp)
+                                                FilledTonalButton(
+                                                    onClick = {
+                                                        holidayDialogInitialHoliday = null
+                                                        showHolidayDialog = true
+                                                    },
+                                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                                    modifier = Modifier.testTag("settings_add_holiday_btn")
+                                                ) {
+                                                    Icon(
+                                                        Icons.Default.Add,
+                                                        contentDescription = null,
+                                                        modifier = Modifier.size(16.dp)
+                                                    )
+                                                    Spacer(Modifier.width(4.dp))
+                                                    Text("Add", fontWeight = FontWeight.SemiBold)
+                                                }
+                                                CircleInfoButton(
+                                                    expanded = showHolidayCardInfo,
+                                                    onClick = { showHolidayCardInfo = !showHolidayCardInfo },
+                                                    tint = MaterialTheme.colorScheme.secondary,
+                                                    contentDescriptionText = "Holiday info"
                                                 )
-                                                Spacer(Modifier.width(4.dp))
-                                                Text("Add", fontWeight = FontWeight.SemiBold)
                                             }
                                         }
+
+                                        ExpandableInfoCallout(
+                                            visible = showHolidayCardInfo,
+                                            text = "During holidays (including start date, end date, and dates between), class notifications & auto check-in pause and classes are not counted as Present or Absent.",
+                                            accentColor = MaterialTheme.colorScheme.secondary
+                                        )
 
                                         if (holidays.isEmpty()) {
                                             Surface(
@@ -806,7 +826,7 @@ fun SettingsScreen(
                                                 modifier = Modifier.fillMaxWidth()
                                             ) {
                                                 Text(
-                                                    text = "No holidays added yet. Add a single day or date range (start & end dates included) to suppress reminders and exclude classes from Present/Absent counts.",
+                                                    text = "No holidays added yet.",
                                                     style = MaterialTheme.typography.bodySmall,
                                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                                     modifier = Modifier.padding(12.dp)

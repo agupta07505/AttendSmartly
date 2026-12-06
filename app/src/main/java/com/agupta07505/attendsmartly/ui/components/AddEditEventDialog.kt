@@ -62,6 +62,7 @@ fun AddEditEventDialog(
 
     var showDatePicker by remember { mutableStateOf(false) }
     var activeTimePickerTarget by remember { mutableStateOf<String?>(null) } // "START" or "END"
+    var showEventInfo by remember { mutableStateOf(false) }
 
     var classesOnDate by remember { mutableStateOf<List<ClassScheduleItem>>(emptyList()) }
     LaunchedEffect(dateIso) {
@@ -147,18 +148,30 @@ fun AddEditEventDialog(
                                 style = MaterialTheme.typography.titleLarge,
                                 fontWeight = FontWeight.Bold
                             )
-                            Text(
-                                text = "Marks classes during this time as Event Attended (uncounted unless overridden)",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
                         }
                     }
 
-                    IconButton(onClick = onDismiss) {
-                        Icon(Icons.Default.Close, contentDescription = "Close")
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        CircleInfoButton(
+                            expanded = showEventInfo,
+                            onClick = { showEventInfo = !showEventInfo },
+                            tint = StatusEventAttended,
+                            contentDescriptionText = "Event details info"
+                        )
+                        IconButton(onClick = onDismiss) {
+                            Icon(Icons.Default.Close, contentDescription = "Close")
+                        }
                     }
                 }
+
+                ExpandableInfoCallout(
+                    visible = showEventInfo,
+                    text = "Classes overlapping this event window are marked Event Attended and excluded from Present or Absent counts unless you explicitly mark them Present or Absent.",
+                    accentColor = StatusEventAttended
+                )
 
                 HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp))
 
@@ -387,13 +400,6 @@ fun AddEditEventDialog(
                                         )
                                     }
                                 }
-
-                                Text(
-                                    text = "Event Attended classes do not count as Present or Absent unless you mark them Present or Absent.",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = StatusEventAttended,
-                                    fontWeight = FontWeight.Medium
-                                )
 
                                 if (classesWithExistingUserMarks.isNotEmpty()) {
                                     HorizontalDivider(color = StatusEventAttended.copy(alpha = 0.2f))

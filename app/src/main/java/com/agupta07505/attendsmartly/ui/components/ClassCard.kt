@@ -19,7 +19,7 @@ import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
-import androidx.compose.runtime.Composable
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -50,9 +50,7 @@ fun ClassCard(
     onMarkCancelled: () -> Unit = {},
     onResetSession: () -> Unit = {},
     onMoreOptions: () -> Unit = {},
-    onReschedule: () -> Unit = {},
     onCancelReschedule: () -> Unit = {},
-    onLogEvent: () -> Unit = {},
     defaultDwellMinutes: Int = 5,
     defaultCheckTiming: String = "FULL_CLASS",
     matchedEvent: EventEntity? = null,
@@ -73,6 +71,8 @@ fun ClassCard(
     val eventCount = units.count { it.status == AttendanceStatus.EVENT_ATTENDED.name }
     val markedCount = units.count { it.status != AttendanceStatus.UNMARKED.name }
     val isMarked = markedCount > 0
+    var showHolidayInfo by remember(timetableEntry.id, holidayTitle) { mutableStateOf(false) }
+    var showEventInfo by remember(timetableEntry.id, matchedEvent?.id, eventCount) { mutableStateOf(false) }
 
     val formattedStartTime = DateUtils.formatTime(timetableEntry.startTime)
     val formattedEndTime = DateUtils.formatTime(timetableEntry.endTime)
@@ -268,36 +268,6 @@ fun ClassCard(
                         color = MaterialTheme.colorScheme.onSecondaryContainer
                     )
                 }
-
-                // Reschedule and Log Event Quick Action Buttons
-                if (!isRescheduledAway && !isHoliday) {
-                    IconButton(
-                        onClick = onReschedule,
-                        modifier = Modifier
-                            .size(32.dp)
-                            .testTag("btn_reschedule_${timetableEntry.id}")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.EditCalendar,
-                            contentDescription = "Reschedule Class",
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-                    IconButton(
-                        onClick = onLogEvent,
-                        modifier = Modifier
-                            .size(32.dp)
-                            .testTag("btn_log_event_${timetableEntry.id}")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.EmojiEvents,
-                            contentDescription = "Log Event",
-                            tint = com.agupta07505.attendsmartly.ui.theme.StatusEventAttended,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-                }
             }
 
             // If class was rescheduled to another date, show informative reschedule banner
@@ -361,35 +331,52 @@ fun ClassCard(
                     ),
                     shape = RoundedCornerShape(14.dp)
                 ) {
-                    Row(
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            .padding(12.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.BeachAccess,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.secondary,
-                            modifier = Modifier.size(20.dp)
-                        )
-                        Column(
-                            modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.Top,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Text(
-                                text = "Holiday: ${holidayTitle?.takeIf { it.isNotBlank() } ?: "Day Off"}",
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 13.sp,
-                                color = MaterialTheme.colorScheme.onSurface
+                            Icon(
+                                imageVector = Icons.Default.BeachAccess,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.secondary,
+                                modifier = Modifier
+                                    .padding(top = 2.dp)
+                                    .size(20.dp)
                             )
-                            Text(
-                                text = "$formattedStartTime - $formattedEndTime • Excluded (not counted as Present or Absent)",
-                                fontSize = 11.5.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Text(
+                                    text = "Holiday: ${holidayTitle?.takeIf { it.isNotBlank() } ?: "Day Off"}",
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 13.sp,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = "$formattedStartTime - $formattedEndTime",
+                                    fontSize = 11.5.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            CircleInfoButton(
+                                expanded = showHolidayInfo,
+                                onClick = { showHolidayInfo = !showHolidayInfo },
+                                tint = MaterialTheme.colorScheme.secondary,
+                                contentDescriptionText = "Holiday class info"
                             )
                         }
+                        ExpandableInfoCallout(
+                            visible = showHolidayInfo,
+                            text = "Notifications and auto check-in pause during holidays, and this class is not counted as Present or Absent.",
+                            accentColor = MaterialTheme.colorScheme.secondary
+                        )
                     }
                 }
             } else {
@@ -450,54 +437,66 @@ fun ClassCard(
                         ),
                         shape = RoundedCornerShape(10.dp)
                     ) {
-                        Row(
+                        Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 10.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                .padding(horizontal = 10.dp, vertical = 8.dp)
                         ) {
-                            Icon(
-                                imageVector = Icons.Default.EmojiEvents,
-                                contentDescription = null,
-                                tint = eventColor,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = if (matchedEvent != null) {
-                                        "Event: ${matchedEvent.title} (${DateUtils.formatTime(matchedEvent.startTime)}–${DateUtils.formatTime(matchedEvent.endTime)})"
-                                    } else {
-                                        "Marked as Event Attended"
-                                    },
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = eventColor
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.Top,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.EmojiEvents,
+                                    contentDescription = null,
+                                    tint = eventColor,
+                                    modifier = Modifier
+                                        .padding(top = 2.dp)
+                                        .size(16.dp)
                                 )
-                                val detailParts = listOfNotNull(
-                                    matchedEvent?.location?.takeIf { it.isNotBlank() },
-                                    matchedEvent?.organizer?.takeIf { it.isNotBlank() },
-                                    matchedEvent?.notes?.takeIf { it.isNotBlank() }
-                                )
-                                if (detailParts.isNotEmpty()) {
+                                Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = detailParts.joinToString(" • "),
-                                        fontSize = 11.sp,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis
+                                        text = if (matchedEvent != null) {
+                                            "Event: ${matchedEvent.title} (${DateUtils.formatTime(matchedEvent.startTime)}–${DateUtils.formatTime(matchedEvent.endTime)})"
+                                        } else {
+                                            "Marked as Event Attended"
+                                        },
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = eventColor
                                     )
+                                    val detailParts = listOfNotNull(
+                                        matchedEvent?.location?.takeIf { it.isNotBlank() },
+                                        matchedEvent?.organizer?.takeIf { it.isNotBlank() },
+                                        matchedEvent?.notes?.takeIf { it.isNotBlank() }
+                                    )
+                                    if (detailParts.isNotEmpty()) {
+                                        Text(
+                                            text = detailParts.joinToString(" • "),
+                                            fontSize = 11.sp,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
                                 }
-                                Text(
-                                    text = if (eventCount > 0) {
-                                        "Does not count as Present or Absent unless you tap Present or Absent below."
-                                    } else {
-                                        "Overlaps event window — user mark overrides event status."
-                                    },
-                                    fontSize = 10.5.sp,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                CircleInfoButton(
+                                    expanded = showEventInfo,
+                                    onClick = { showEventInfo = !showEventInfo },
+                                    tint = eventColor,
+                                    contentDescriptionText = "Event class info"
                                 )
                             }
+                            ExpandableInfoCallout(
+                                visible = showEventInfo,
+                                text = if (eventCount > 0) {
+                                    "Marked Event Attended — does not count as Present or Absent unless you tap Present or Absent below."
+                                } else {
+                                    "Overlaps event window — your Present or Absent mark overrides event status."
+                                },
+                                accentColor = eventColor
+                            )
                         }
                     }
                 }

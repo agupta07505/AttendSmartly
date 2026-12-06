@@ -57,6 +57,7 @@ fun AddEditHolidayDialog(
     var endDateIso by remember { mutableStateOf(initialEnd) }
     var notes by remember { mutableStateOf(initialHoliday?.notes ?: "") }
     var activeDatePickerTarget by remember { mutableStateOf<String?>(null) } // "START" or "END"
+    var showHolidayInfo by remember { mutableStateOf(false) }
 
     val startLocal = remember(startDateIso) { DateUtils.parseDateOrNull(startDateIso) }
     val endLocal = remember(endDateIso) { DateUtils.parseDateOrNull(endDateIso) }
@@ -111,13 +112,20 @@ fun AddEditHolidayDialog(
                             style = MaterialTheme.typography.titleLarge,
                             fontWeight = FontWeight.Bold
                         )
-                        Text(
-                            text = "Start and end dates (plus dates between) count as holiday.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
                     }
+                    CircleInfoButton(
+                        expanded = showHolidayInfo,
+                        onClick = { showHolidayInfo = !showHolidayInfo },
+                        tint = MaterialTheme.colorScheme.secondary,
+                        contentDescriptionText = "Holiday info"
+                    )
                 }
+
+                ExpandableInfoCallout(
+                    visible = showHolidayInfo,
+                    text = "Start date, end date, and all dates in between count as a holiday. Class reminders and auto check-in pause, and classes on these dates are not counted as Present or Absent.",
+                    accentColor = MaterialTheme.colorScheme.secondary
+                )
 
                 OutlinedTextField(
                     value = title,
@@ -272,11 +280,6 @@ fun AddEditHolidayDialog(
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.onSecondaryContainer
-                            )
-                            Text(
-                                text = "Class reminder notifications and auto check-in pause during holidays, and scheduled classes are not counted as Present or Absent.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                     }
