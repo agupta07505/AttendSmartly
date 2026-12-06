@@ -9,15 +9,18 @@ package com.agupta07505.attendsmartly.data.repository
 
 import androidx.room.withTransaction
 import com.agupta07505.attendsmartly.data.local.dao.AttendanceDao
+import com.agupta07505.attendsmartly.data.local.dao.EventDao
 import com.agupta07505.attendsmartly.data.local.dao.HolidayDao
 import com.agupta07505.attendsmartly.data.local.dao.SubjectDao
 import com.agupta07505.attendsmartly.data.local.dao.TimetableDao
 import com.agupta07505.attendsmartly.data.local.database.AppDatabase
 import com.agupta07505.attendsmartly.data.local.entity.*
+import com.agupta07505.attendsmartly.domain.calculator.EventOverlapHelper
 import com.agupta07505.attendsmartly.domain.model.AttendanceStatus
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOf
 import com.agupta07505.attendsmartly.util.DateUtils
 import java.time.LocalDate
 
@@ -26,6 +29,7 @@ class AttendSmartlyRepository(
     private val timetableDao: TimetableDao,
     private val attendanceDao: AttendanceDao,
     private val holidayDao: HolidayDao,
+    private val eventDao: EventDao? = null,
     private val database: AppDatabase? = null
 ) {
     /** Runs a suspend block inside a single Room database transaction when available. */
@@ -543,6 +547,275 @@ class AttendSmartlyRepository(
     suspend fun insertHoliday(holiday: HolidayEntity): Long = holidayDao.insertHoliday(holiday)
     suspend fun deleteHoliday(id: Long) = holidayDao.deleteHolidayById(id)
 
+    // Events (OD / Special Attendance Events)
+    val allEvents: Flow<List<EventEntity>> = eventDao?.getAllEvents() ?: flowOf(emptyList())
+    fun getEventsForDate(dateStr: String): Flow<List<EventEntity>> = eventDao?.getEventsForDate(dateStr) ?: flowOf(emptyList())
+    suspend fun insertEventRaw(event: EventEntity): Long = eventDao?.insertEvent(event) ?: 0L
+
+    /**
+     * Saves or updates an [EventEntity] and automatically marks all overlapping classes on that day
+     * as [AttendanceStatus.EVENT_ATTENDED].
+     *
+     * Units already manually marked (e.g. Present or Absent) are preserved unless [overrideExistingMarks]
+     * is true. When editing an event's date or time range, any previously event-marked units no longer
+     * covered by this or another event are safely reverted to [AttendanceStatus.UNMARKED].
+     *
+     * @return Pair(savedEventId, updatedOrCreatedClassCount)
+     */
+    suspend fun recordEventAndMarkClasses(
+        event: EventEntity,
+        overrideExistingMarks: Boolean = false
+    ): Pair<Long, Int> = runInTransaction {
+        val nowMillis = System.currentTimeMillis()
+        val normalizedDate = DateUtils.normalizeDateIso(event.date, DateUtils.todayIso())
+        val normalizedStart = DateUtils.normalizeTime24(event.startTime, "09:00")
+        val normalizedEnd = DateUtils.normalizeTime24(event.endTime, "17:00")
+        if (!EventOverlapHelper.isValidEventWindow(normalizedStart, normalizedEnd)) {
+            return@runInTransaction Pair(0L, 0)
+        }
+
+        val cleanTitle = event.title.trim().ifBlank { "Event" }
+        val oldEvent = if (event.id > 0) eventDao?.getEventById(event.id) else null
+
+        val savedEvent = event.copy(
+            date = normalizedDate,
+            title = cleanTitle,
+            startTime = normalizedStart,
+            endTime = normalizedEnd,
+            location = event.location.trim(),
+            organizer = event.organizer.trim(),
+            notes = event.notes.trim(),
+            createdAt = oldEvent?.createdAt ?: if (event.createdAt > 0) event.createdAt else nowMillis,
+            updatedAt = nowMillis
+        )
+
+        val savedId = if (savedEvent.id > 0) {
+            eventDao?.updateEvent(savedEvent)
+            savedEvent.id
+        } else {
+            eventDao?.insertEvent(savedEvent) ?: 0L
+        }
+
+        if (oldEvent != null &&
+            (oldEvent.date != normalizedDate || oldEvent.startTime != normalizedStart || oldEvent.endTime != normalizedEnd)
+        ) {
+            revertOrphanedEventUnits(
+                dateIso = oldEvent.date,
+                oldStart = oldEvent.startTime,
+                oldEnd = oldEvent.endTime,
+                oldTitle = oldEvent.title
+            )
+        }
+
+        val dayOfWeek = DateUtils.getDayOfWeekInt(normalizedDate)
+        val timetableEntries = timetableDao.getEntriesForDayAndDate(dayOfWeek, normalizedDate).first()
+        val subjectsMap = subjectDao.getAllSubjects().first().associateBy { it.id }
+        val dateSessions = attendanceDao.getSessionsForDate(normalizedDate).first()
+
+        val matchedSessionIds = mutableSetOf<Long>()
+        var updatedClassCount = 0
+
+        for (entry in timetableEntries) {
+            val subject = subjectsMap[entry.subjectId] ?: continue
+            val existingSession = dateSessions.find {
+                (it.timetableEntryId != null && it.timetableEntryId == entry.id) ||
+                    (it.subjectId == entry.subjectId && it.startTime == entry.startTime)
+            }
+            if (subject.isArchived && existingSession == null) continue
+            if (existingSession != null) matchedSessionIds.add(existingSession.id)
+            if (existingSession?.rescheduledToDate != null) continue
+
+            if (!EventOverlapHelper.doIntervalsOverlap(entry.startTime, entry.endTime, normalizedStart, normalizedEnd)) {
+                continue
+            }
+
+            if (markClassSessionForEvent(
+                    existingSession = existingSession,
+                    subjectId = entry.subjectId,
+                    timetableEntryId = entry.id,
+                    dateIso = normalizedDate,
+                    startTime = entry.startTime,
+                    endTime = entry.endTime,
+                    unitCount = entry.attendanceUnitCount,
+                    eventTitle = cleanTitle,
+                    overrideExistingMarks = overrideExistingMarks,
+                    nowMillis = nowMillis
+                )
+            ) {
+                updatedClassCount++
+            }
+        }
+
+        // Also cover standalone extra / incoming rescheduled sessions on that date
+        for (session in dateSessions) {
+            if (matchedSessionIds.contains(session.id)) continue
+            if (session.rescheduledToDate != null) continue
+            if (session.timetableEntryId != null && !session.isRescheduled) continue
+
+            if (!EventOverlapHelper.doIntervalsOverlap(session.startTime, session.endTime, normalizedStart, normalizedEnd)) {
+                continue
+            }
+
+            if (markClassSessionForEvent(
+                    existingSession = session,
+                    subjectId = session.subjectId,
+                    timetableEntryId = session.timetableEntryId,
+                    dateIso = normalizedDate,
+                    startTime = session.startTime,
+                    endTime = session.endTime,
+                    unitCount = session.expectedUnitCount,
+                    eventTitle = cleanTitle,
+                    overrideExistingMarks = overrideExistingMarks,
+                    nowMillis = nowMillis
+                )
+            ) {
+                updatedClassCount++
+            }
+        }
+
+        Pair(savedId, updatedClassCount)
+    }
+
+    private suspend fun markClassSessionForEvent(
+        existingSession: AttendanceSessionEntity?,
+        subjectId: Long,
+        timetableEntryId: Long?,
+        dateIso: String,
+        startTime: String,
+        endTime: String,
+        unitCount: Int,
+        eventTitle: String,
+        overrideExistingMarks: Boolean,
+        nowMillis: Long
+    ): Boolean {
+        val safeUnitsCount = unitCount.coerceAtLeast(1)
+        val eventNote = "Event: $eventTitle"
+
+        if (existingSession == null) {
+            val newSession = AttendanceSessionEntity(
+                subjectId = subjectId,
+                timetableEntryId = timetableEntryId,
+                sessionDate = dateIso,
+                startTime = startTime,
+                endTime = endTime,
+                expectedUnitCount = safeUnitsCount,
+                notes = eventNote,
+                createdAt = nowMillis,
+                updatedAt = nowMillis
+            )
+            val units = (0 until safeUnitsCount).map { idx ->
+                AttendanceUnitEntity(
+                    sessionId = 0,
+                    unitIndex = idx,
+                    status = AttendanceStatus.EVENT_ATTENDED.name,
+                    markedAt = nowMillis,
+                    updatedAt = nowMillis
+                )
+            }
+            attendanceDao.createOrUpdateSessionWithUnits(newSession, units)
+            return true
+        }
+
+        val currentUnits = attendanceDao.getUnitsForSession(existingSession.id)
+        if (currentUnits.isEmpty()) {
+            val units = (0 until safeUnitsCount).map { idx ->
+                AttendanceUnitEntity(
+                    sessionId = existingSession.id,
+                    unitIndex = idx,
+                    status = AttendanceStatus.EVENT_ATTENDED.name,
+                    markedAt = nowMillis,
+                    updatedAt = nowMillis
+                )
+            }
+            attendanceDao.createOrUpdateSessionWithUnits(
+                existingSession.copy(
+                    notes = existingSession.notes.ifBlank { eventNote },
+                    updatedAt = nowMillis
+                ),
+                units
+            )
+            return true
+        }
+
+        val updatedUnits = currentUnits.mapNotNull { unit ->
+            val shouldUpdate = if (overrideExistingMarks) {
+                unit.status != AttendanceStatus.EVENT_ATTENDED.name
+            } else {
+                unit.status == AttendanceStatus.UNMARKED.name
+            }
+            if (shouldUpdate) {
+                unit.copy(
+                    status = AttendanceStatus.EVENT_ATTENDED.name,
+                    updatedAt = nowMillis
+                )
+            } else {
+                null
+            }
+        }
+
+        if (updatedUnits.isNotEmpty()) {
+            attendanceDao.updateUnits(updatedUnits)
+            if (existingSession.notes.isBlank()) {
+                attendanceDao.updateSession(existingSession.copy(notes = eventNote, updatedAt = nowMillis))
+            }
+            return true
+        }
+
+        return currentUnits.all { it.status == AttendanceStatus.EVENT_ATTENDED.name }
+    }
+
+    /**
+     * Deletes an event and reverts any untouched [AttendanceStatus.EVENT_ATTENDED] units covered
+     * by it back to [AttendanceStatus.UNMARKED]. Units the user manually changed to PRESENT or ABSENT
+     * remain intact.
+     */
+    suspend fun deleteEvent(eventId: Long) = runInTransaction {
+        val dao = eventDao ?: return@runInTransaction
+        val target = dao.getEventById(eventId) ?: return@runInTransaction
+        dao.deleteEventById(eventId)
+        revertOrphanedEventUnits(
+            dateIso = target.date,
+            oldStart = target.startTime,
+            oldEnd = target.endTime,
+            oldTitle = target.title
+        )
+    }
+
+    private suspend fun revertOrphanedEventUnits(
+        dateIso: String,
+        oldStart: String,
+        oldEnd: String,
+        oldTitle: String
+    ) {
+        val remainingEvents = eventDao?.getEventsForDateSync(dateIso) ?: emptyList()
+        val sessions = attendanceDao.getSessionsForDate(dateIso).first()
+        val nowMillis = System.currentTimeMillis()
+        val expectedNote = "Event: $oldTitle"
+
+        for (session in sessions) {
+            if (!EventOverlapHelper.doIntervalsOverlap(session.startTime, session.endTime, oldStart, oldEnd)) {
+                continue
+            }
+            val stillCoveredByAnotherEvent = remainingEvents.any { other ->
+                EventOverlapHelper.doIntervalsOverlap(session.startTime, session.endTime, other.startTime, other.endTime)
+            }
+            if (stillCoveredByAnotherEvent) continue
+
+            val units = attendanceDao.getUnitsForSession(session.id)
+            val eventUnits = units.filter { it.status == AttendanceStatus.EVENT_ATTENDED.name }
+            if (eventUnits.isNotEmpty()) {
+                attendanceDao.updateUnits(
+                    eventUnits.map {
+                        it.copy(status = AttendanceStatus.UNMARKED.name, updatedAt = nowMillis)
+                    }
+                )
+                if (session.notes == expectedNote) {
+                    attendanceDao.updateSession(session.copy(notes = "", updatedAt = nowMillis))
+                }
+            }
+        }
+    }
+
     suspend fun clearAllData() {
         val subs = subjectDao.getAllSubjects().first()
         for (s in subs) subjectDao.deleteSubject(s)
@@ -551,6 +824,7 @@ class AttendSmartlyRepository(
         for (se in sesss) attendanceDao.deleteSessionById(se.id)
         val holidays = holidayDao.getAllHolidays().first()
         for (h in holidays) holidayDao.deleteHolidayById(h.id)
+        eventDao?.deleteAllEvents()
     }
 
     suspend fun markPastAttendanceForSubject(

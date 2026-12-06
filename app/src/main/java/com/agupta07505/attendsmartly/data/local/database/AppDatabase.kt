@@ -12,11 +12,13 @@ import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
 import com.agupta07505.attendsmartly.data.local.dao.AttendanceDao
+import com.agupta07505.attendsmartly.data.local.dao.EventDao
 import com.agupta07505.attendsmartly.data.local.dao.HolidayDao
 import com.agupta07505.attendsmartly.data.local.dao.SubjectDao
 import com.agupta07505.attendsmartly.data.local.dao.TimetableDao
 import com.agupta07505.attendsmartly.data.local.entity.AttendanceSessionEntity
 import com.agupta07505.attendsmartly.data.local.entity.AttendanceUnitEntity
+import com.agupta07505.attendsmartly.data.local.entity.EventEntity
 import com.agupta07505.attendsmartly.data.local.entity.HolidayEntity
 import com.agupta07505.attendsmartly.data.local.entity.SubjectEntity
 import com.agupta07505.attendsmartly.data.local.entity.TimetableEntryEntity
@@ -30,9 +32,10 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         TimetableEntryEntity::class,
         AttendanceSessionEntity::class,
         AttendanceUnitEntity::class,
-        HolidayEntity::class
+        HolidayEntity::class,
+        EventEntity::class
     ],
-    version = 3,
+    version = 4,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -41,6 +44,7 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun timetableDao(): TimetableDao
     abstract fun attendanceDao(): AttendanceDao
     abstract fun holidayDao(): HolidayDao
+    abstract fun eventDao(): EventDao
 
     companion object {
         @Volatile
@@ -114,6 +118,41 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `events` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `date` TEXT NOT NULL,
+                        `title` TEXT NOT NULL,
+                        `startTime` TEXT NOT NULL,
+                        `endTime` TEXT NOT NULL,
+                        `location` TEXT NOT NULL,
+                        `organizer` TEXT NOT NULL,
+                        `notes` TEXT NOT NULL,
+                        `createdAt` INTEGER NOT NULL,
+                        `updatedAt` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
+        val MIGRATION_2_4 = object : Migration(2, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                MIGRATION_2_3.migrate(db)
+                MIGRATION_3_4.migrate(db)
+            }
+        }
+
+        val MIGRATION_1_4 = object : Migration(1, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                MIGRATION_1_3.migrate(db)
+                MIGRATION_3_4.migrate(db)
+            }
+        }
+
         fun getInstance(context: Context): AppDatabase {
             return INSTANCE ?: synchronized(this) {
                 val instance = Room.databaseBuilder(
@@ -121,7 +160,14 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     "AttendSmartly_database"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_1_3)
+                    .addMigrations(
+                        MIGRATION_1_2,
+                        MIGRATION_2_3,
+                        MIGRATION_1_3,
+                        MIGRATION_3_4,
+                        MIGRATION_2_4,
+                        MIGRATION_1_4
+                    )
                     .fallbackToDestructiveMigration(dropAllTables = true)
                     .fallbackToDestructiveMigrationOnDowngrade(dropAllTables = true)
                     .build()

@@ -11,6 +11,8 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.agupta07505.attendsmartly.data.local.entity.AttendanceSessionEntity
 import com.agupta07505.attendsmartly.data.local.entity.AttendanceUnitEntity
+import com.agupta07505.attendsmartly.data.local.entity.EventEntity
+import com.agupta07505.attendsmartly.data.local.entity.HolidayEntity
 import com.agupta07505.attendsmartly.data.local.entity.SubjectEntity
 import com.agupta07505.attendsmartly.data.local.entity.TimetableEntryEntity
 import com.agupta07505.attendsmartly.data.preferences.UserPreferences
@@ -18,6 +20,7 @@ import com.agupta07505.attendsmartly.data.preferences.UserPreferencesRepository
 import com.agupta07505.attendsmartly.data.repository.AttendSmartlyRepository
 import com.agupta07505.attendsmartly.domain.calculator.AttendanceCalculator
 import com.agupta07505.attendsmartly.domain.calculator.AttendanceSummary
+import com.agupta07505.attendsmartly.domain.calculator.EventOverlapHelper
 import com.agupta07505.attendsmartly.domain.model.AttendanceStatus
 import com.agupta07505.attendsmartly.domain.model.ClassScheduleItem
 import com.agupta07505.attendsmartly.util.DateUtils
@@ -40,6 +43,10 @@ class HomeViewModel(
     val allActiveSubjects: StateFlow<List<SubjectEntity>> = repository.activeSubjects
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
+    val selectedDateEvents: StateFlow<List<EventEntity>> = _selectedDateIso
+        .flatMapLatest { dateIso -> repository.getEventsForDate(dateIso) }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
     // Last action for Undo
     private var lastSessionIdForUndo: Long? = null
     private var lastUnitsStateForUndo: List<AttendanceUnitEntity>? = null
@@ -47,72 +54,129 @@ class HomeViewModel(
     val todaySchedules: StateFlow<List<ClassScheduleItem>> = _selectedDateIso
         .flatMapLatest { dateIso ->
             val dayOfWeek = DateUtils.getDayOfWeekInt(dateIso)
-            combine(
+            val coreFlow = combine(
                 repository.getTimetableForDayAndDate(dayOfWeek, dateIso),
                 repository.allSubjects,
                 repository.getSessionsForDate(dateIso),
                 repository.allUnits,
                 repository.allHolidays
             ) { timetable, subjects, sessions, allUnits, holidays ->
-                val holiday = holidays.find { it.date == dateIso }
-                val isHoliday = holiday != null
-
-                // 1. Regular timetable items
-                val scheduledItems = timetable.mapNotNull { entry ->
-                    val subject = subjects.find { it.id == entry.subjectId } ?: return@mapNotNull null
-                    val session = sessions.find {
-                        (it.timetableEntryId != null && it.timetableEntryId == entry.id) ||
-                        (it.subjectId == entry.subjectId && it.startTime == entry.startTime)
-                    }
-                    val units = if (session != null) {
-                        allUnits.filter { it.sessionId == session.id }
-                    } else {
-                        emptyList()
-                    }
-
-                    ClassScheduleItem(
-                        session = session,
-                        timetableEntry = entry,
-                        subject = subject,
-                        units = units,
-                        isHoliday = isHoliday,
-                        holidayTitle = holiday?.title
-                    )
-                }
-
-                // 2. Extra / Rescheduled sessions that are NOT already in scheduledItems
-                val matchedSessionIds = scheduledItems.mapNotNull { it.session?.id }.toSet()
-                val standaloneSessions = sessions.filter { session ->
-                    !matchedSessionIds.contains(session.id) &&
-                    (session.timetableEntryId == null || session.isRescheduled || allUnits.any { it.sessionId == session.id && it.status != AttendanceStatus.UNMARKED.name })
-                }.mapNotNull { session ->
-                    val subject = subjects.find { it.id == session.subjectId } ?: return@mapNotNull null
-                    val units = allUnits.filter { it.sessionId == session.id }
-                    val syntheticTimetableEntry = TimetableEntryEntity(
-                        id = -session.id,
-                        subjectId = session.subjectId,
-                        dayOfWeek = dayOfWeek,
-                        startTime = session.startTime,
-                        endTime = session.endTime,
-                        roomOverride = subject.room,
-                        teacherOverride = subject.teacherName,
-                        attendanceUnitCount = session.expectedUnitCount
-                    )
-
-                    ClassScheduleItem(
-                        session = session,
-                        timetableEntry = syntheticTimetableEntry,
-                        subject = subject,
-                        units = units,
-                        isHoliday = isHoliday,
-                        holidayTitle = holiday?.title
-                    )
-                }
-
-                (scheduledItems + standaloneSessions).sortedBy { it.timetableEntry.startTime }
+                ScheduleInputs(timetable, subjects, sessions, allUnits, holidays)
+            }
+            combine(coreFlow, repository.getEventsForDate(dateIso)) { inputs, events ->
+                buildScheduleItemsForDate(
+                    dateIso = dateIso,
+                    timetable = inputs.timetable,
+                    subjects = inputs.subjects,
+                    sessions = inputs.sessions,
+                    allUnits = inputs.allUnits,
+                    holidays = inputs.holidays,
+                    events = events
+                )
             }
         }
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    private data class ScheduleInputs(
+        val timetable: List<TimetableEntryEntity>,
+        val subjects: List<SubjectEntity>,
+        val sessions: List<AttendanceSessionEntity>,
+        val allUnits: List<AttendanceUnitEntity>,
+        val holidays: List<HolidayEntity>
+    )
+
+    private fun buildScheduleItemsForDate(
+        dateIso: String,
+        timetable: List<TimetableEntryEntity>,
+        subjects: List<SubjectEntity>,
+        sessions: List<AttendanceSessionEntity>,
+        allUnits: List<AttendanceUnitEntity>,
+        holidays: List<HolidayEntity>,
+        events: List<EventEntity>
+    ): List<ClassScheduleItem> {
+        val dayOfWeek = DateUtils.getDayOfWeekInt(dateIso)
+        val holiday = holidays.find { it.date == dateIso }
+        val isHoliday = holiday != null
+
+        // 1. Regular timetable items
+        val scheduledItems = timetable.mapNotNull { entry ->
+            val subject = subjects.find { it.id == entry.subjectId } ?: return@mapNotNull null
+            val session = sessions.find {
+                (it.timetableEntryId != null && it.timetableEntryId == entry.id) ||
+                    (it.subjectId == entry.subjectId && it.startTime == entry.startTime)
+            }
+            val units = if (session != null) {
+                allUnits.filter { it.sessionId == session.id }
+            } else {
+                emptyList()
+            }
+            val matchedEvent = EventOverlapHelper.findOverlappingEvent(
+                classStart = entry.startTime,
+                classEnd = entry.endTime,
+                eventsOnDate = events
+            )
+
+            ClassScheduleItem(
+                session = session,
+                timetableEntry = entry,
+                subject = subject,
+                units = units,
+                isHoliday = isHoliday,
+                holidayTitle = holiday?.title,
+                matchedEvent = matchedEvent
+            )
+        }
+
+        // 2. Extra / Rescheduled sessions that are NOT already in scheduledItems
+        val matchedSessionIds = scheduledItems.mapNotNull { it.session?.id }.toSet()
+        val standaloneSessions = sessions.filter { session ->
+            !matchedSessionIds.contains(session.id) &&
+                (session.timetableEntryId == null || session.isRescheduled || allUnits.any { it.sessionId == session.id && it.status != AttendanceStatus.UNMARKED.name })
+        }.mapNotNull { session ->
+            val subject = subjects.find { it.id == session.subjectId } ?: return@mapNotNull null
+            val units = allUnits.filter { it.sessionId == session.id }
+            val syntheticTimetableEntry = TimetableEntryEntity(
+                id = -session.id,
+                subjectId = session.subjectId,
+                dayOfWeek = dayOfWeek,
+                startTime = session.startTime,
+                endTime = session.endTime,
+                roomOverride = subject.room,
+                teacherOverride = subject.teacherName,
+                attendanceUnitCount = session.expectedUnitCount
+            )
+            val matchedEvent = EventOverlapHelper.findOverlappingEvent(
+                classStart = session.startTime,
+                classEnd = session.endTime,
+                eventsOnDate = events
+            )
+
+            ClassScheduleItem(
+                session = session,
+                timetableEntry = syntheticTimetableEntry,
+                subject = subject,
+                units = units,
+                isHoliday = isHoliday,
+                holidayTitle = holiday?.title,
+                matchedEvent = matchedEvent
+            )
+        }
+
+        return (scheduledItems + standaloneSessions).sortedBy { it.timetableEntry.startTime }
+    }
+
+    suspend fun getClassesForDatePreview(dateIso: String): List<ClassScheduleItem> {
+        val dayOfWeek = DateUtils.getDayOfWeekInt(dateIso)
+        return buildScheduleItemsForDate(
+            dateIso = dateIso,
+            timetable = repository.getTimetableForDayAndDate(dayOfWeek, dateIso).first(),
+            subjects = repository.allSubjects.first(),
+            sessions = repository.getSessionsForDate(dateIso).first(),
+            allUnits = repository.allUnits.first(),
+            holidays = repository.allHolidays.first(),
+            events = repository.getEventsForDate(dateIso).first()
+        )
+    }
 
     val isSelectedDateInSemester: StateFlow<Boolean> = combine(
         _selectedDateIso,
@@ -325,6 +389,24 @@ class HomeViewModel(
             repository.createOrUpdateSessionWithUnits(session, previousUnits)
             lastSessionIdForUndo = null
             lastUnitsStateForUndo = null
+        }
+    }
+
+    fun saveEvent(
+        event: EventEntity,
+        overrideExistingMarks: Boolean,
+        onComplete: (markedClassCount: Int) -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            val (_, markedCount) = repository.recordEventAndMarkClasses(event, overrideExistingMarks)
+            _selectedDateIso.value = DateUtils.normalizeDateIso(event.date, _selectedDateIso.value)
+            onComplete(markedCount)
+        }
+    }
+
+    fun deleteEvent(eventId: Long) {
+        viewModelScope.launch {
+            repository.deleteEvent(eventId)
         }
     }
 }

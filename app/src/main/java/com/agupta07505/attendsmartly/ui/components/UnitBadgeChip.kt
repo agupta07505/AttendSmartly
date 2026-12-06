@@ -40,6 +40,7 @@ fun UnitBadgeChip(
         AttendanceStatus.ABSENT -> Triple(StatusAbsent.copy(alpha = 0.15f), StatusAbsent, Icons.Default.RemoveCircle)
         AttendanceStatus.BUNKED -> Triple(StatusAbsent.copy(alpha = 0.25f), StatusAbsent, Icons.Default.DirectionsRun)
         AttendanceStatus.CANCELLED -> Triple(StatusCancelled.copy(alpha = 0.15f), StatusCancelled, Icons.Default.Cancel)
+        AttendanceStatus.EVENT_ATTENDED -> Triple(StatusEventAttended.copy(alpha = 0.15f), StatusEventAttended, Icons.Default.EmojiEvents)
         AttendanceStatus.UNMARKED -> Triple(MaterialTheme.colorScheme.surfaceVariant, MaterialTheme.colorScheme.onSurfaceVariant, Icons.Default.HourglassEmpty)
     }
 
@@ -60,7 +61,7 @@ fun UnitBadgeChip(
             modifier = Modifier.size(14.dp)
         )
         Text(
-            text = "Unit ${unitIndex + 1}: ${status.name.lowercase().replaceFirstChar { it.uppercase() }}",
+            text = "Unit ${unitIndex + 1}: ${status.displayLabel}",
             fontSize = 11.sp,
             fontWeight = FontWeight.Medium,
             color = textColor

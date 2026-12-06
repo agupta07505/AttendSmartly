@@ -35,7 +35,8 @@ data class AttendSmartlyBackup(
     val timetableEntries: List<TimetableEntryEntity> = emptyList(),
     val sessions: List<AttendanceSessionEntity> = emptyList(),
     val units: List<AttendanceUnitEntity> = emptyList(),
-    val holidays: List<HolidayEntity> = emptyList()
+    val holidays: List<HolidayEntity> = emptyList(),
+    val events: List<EventEntity> = emptyList()
 )
 
 data class TimetableSharePackage(
@@ -401,6 +402,7 @@ object ExportImportUtils {
             "PRESENT", "ATTENDED", "YES" -> "PRESENT"
             "ABSENT", "BUNKED", "MISSED", "NO" -> "ABSENT"
             "CANCELLED", "CANCELED", "HOLIDAY" -> "CANCELLED"
+            "EVENT_ATTENDED", "EVENT", "ON_DUTY", "OD" -> "EVENT_ATTENDED"
             else -> "UNMARKED"
         }
         return unit.copy(
@@ -425,6 +427,39 @@ object ExportImportUtils {
             date = date,
             title = title,
             notes = notes
+        )
+    }
+
+    fun sanitizeEvent(event: EventEntity): EventEntity {
+        val rawDate = (event.date as String?)
+        val rawTitle = (event.title as String?)
+        val rawStart = (event.startTime as String?)
+        val rawEnd = (event.endTime as String?)
+        val rawLocation = (event.location as String?)
+        val rawOrganizer = (event.organizer as String?)
+        val rawNotes = (event.notes as String?)
+
+        val date = DateUtils.normalizeDateIso(rawDate, DateUtils.todayIso())
+        val title = if (!rawTitle.isNullOrBlank()) rawTitle.trim() else "Event"
+        val startTime = DateUtils.normalizeTime24(rawStart, "09:00")
+        var endTime = DateUtils.normalizeTime24(rawEnd, "17:00")
+        val startMins = DateUtils.toMinutesOfDay(startTime) ?: (9 * 60)
+        val endMins = DateUtils.toMinutesOfDay(endTime) ?: (17 * 60)
+        if (endMins <= startMins) {
+            endTime = DateUtils.minutesToTime24((startMins + 60).coerceAtMost(23 * 60 + 59))
+        }
+
+        return event.copy(
+            id = 0,
+            date = date,
+            title = title,
+            startTime = startTime,
+            endTime = endTime,
+            location = rawLocation?.trim() ?: "",
+            organizer = rawOrganizer?.trim() ?: "",
+            notes = rawNotes?.trim() ?: "",
+            createdAt = if (event.createdAt > 0) event.createdAt else System.currentTimeMillis(),
+            updatedAt = if (event.updatedAt > 0) event.updatedAt else System.currentTimeMillis()
         )
     }
 
@@ -582,14 +617,16 @@ object ExportImportUtils {
         outTimetable: MutableList<TimetableEntryEntity>,
         outSessions: MutableList<AttendanceSessionEntity>,
         outUnits: MutableList<AttendanceUnitEntity>,
-        outHolidays: MutableList<HolidayEntity>
+        outHolidays: MutableList<HolidayEntity>,
+        outEvents: MutableList<EventEntity> = mutableListOf()
     ) {
         val arrayPatterns = listOf(
             listOf("subjects", "subjectList", "subject_list", "allSubjects", "subjectsList") to "subjects",
             listOf("timetableEntries", "timetable_entries", "timetable", "entries", "allTimetableEntries", "schedule", "timetableList") to "timetable",
             listOf("sessions", "attendanceSessions", "attendance_sessions", "attendance", "allSessions", "sessionList", "session_list") to "sessions",
             listOf("units", "attendanceUnits", "attendance_units", "allUnits", "unitList", "unit_list") to "units",
-            listOf("holidays", "holidayList", "holiday_list", "allHolidays") to "holidays"
+            listOf("holidays", "holidayList", "holiday_list", "allHolidays") to "holidays",
+            listOf("events", "eventList", "event_list", "allEvents") to "events"
         )
 
         for ((keys, type) in arrayPatterns) {
@@ -605,6 +642,7 @@ object ExportImportUtils {
                         "sessions" -> outSessions.addAll(tryParseArray(arrayContent, AttendanceSessionEntity::class.java))
                         "units" -> outUnits.addAll(tryParseArray(arrayContent, AttendanceUnitEntity::class.java))
                         "holidays" -> outHolidays.addAll(tryParseArray(arrayContent, HolidayEntity::class.java))
+                        "events" -> outEvents.addAll(tryParseArray(arrayContent, EventEntity::class.java))
                     }
                 }
             }
@@ -667,6 +705,7 @@ object ExportImportUtils {
             val sessions = mutableListOf<AttendanceSessionEntity>()
             val units = mutableListOf<AttendanceUnitEntity>()
             val holidays = mutableListOf<HolidayEntity>()
+            val events = mutableListOf<EventEntity>()
 
             var hasTrailingUnparsedTokens = false
 
@@ -715,6 +754,9 @@ object ExportImportUtils {
                     findArray("holidays", "holidayList", "holiday_list", "allHolidays")?.let {
                         holidays.addAll(parseJsonArray(it, HolidayEntity::class.java))
                     }
+                    findArray("events", "eventList", "event_list", "allEvents")?.let {
+                        events.addAll(parseJsonArray(it, EventEntity::class.java))
+                    }
                 } else if (jsonElement.isJsonArray) {
                     val array = jsonElement.asJsonArray
                     if (array.size() > 0 && array.get(0).isJsonObject) {
@@ -734,28 +776,31 @@ object ExportImportUtils {
                 hasTrailingUnparsedTokens = true
             }
 
-            if (hasTrailingUnparsedTokens || (subjects.isEmpty() && timetableEntries.isEmpty() && sessions.isEmpty() && holidays.isEmpty())) {
+            if (hasTrailingUnparsedTokens || (subjects.isEmpty() && timetableEntries.isEmpty() && sessions.isEmpty() && holidays.isEmpty() && events.isEmpty())) {
                 val scannedSubjects = mutableListOf<SubjectEntity>()
                 val scannedTimetable = mutableListOf<TimetableEntryEntity>()
                 val scannedSessions = mutableListOf<AttendanceSessionEntity>()
                 val scannedUnits = mutableListOf<AttendanceUnitEntity>()
                 val scannedHolidays = mutableListOf<HolidayEntity>()
+                val scannedEvents = mutableListOf<EventEntity>()
                 extractEntitiesFromMalformedJson(
                     cleanJson,
                     scannedSubjects,
                     scannedTimetable,
                     scannedSessions,
                     scannedUnits,
-                    scannedHolidays
+                    scannedHolidays,
+                    scannedEvents
                 )
                 if (subjects.isEmpty()) subjects.addAll(scannedSubjects)
                 if (timetableEntries.isEmpty()) timetableEntries.addAll(scannedTimetable)
                 if (sessions.isEmpty()) sessions.addAll(scannedSessions)
                 if (units.isEmpty()) units.addAll(scannedUnits)
                 if (holidays.isEmpty()) holidays.addAll(scannedHolidays)
+                if (events.isEmpty()) events.addAll(scannedEvents)
             }
 
-            if (timetableEntries.isEmpty() && subjects.isEmpty() && sessions.isEmpty() && holidays.isEmpty()) {
+            if (timetableEntries.isEmpty() && subjects.isEmpty() && sessions.isEmpty() && holidays.isEmpty() && events.isEmpty()) {
                 return@withContext Pair(false, "No valid subjects, timetable entries, or attendance data found in file.")
             }
 
@@ -987,6 +1032,20 @@ object ExportImportUtils {
                     }
                 }
 
+                // 5. Insert deduplicated events
+                val existingEvents = repository.allEvents.first()
+                val existingEventKeys = existingEvents.map {
+                    listOf(it.date, it.title.trim().lowercase(Locale.US), it.startTime, it.endTime)
+                }.toMutableSet()
+
+                for (rawEvent in events) {
+                    val event = sanitizeEvent(rawEvent)
+                    val key = listOf(event.date, event.title.trim().lowercase(Locale.US), event.startTime, event.endTime)
+                    if (existingEventKeys.add(key)) {
+                        repository.insertEventRaw(event)
+                    }
+                }
+
                 Triple(importedTimetableCount, importedSessionCount, importedHolidayCount)
             }
 
@@ -1020,7 +1079,8 @@ object ExportImportUtils {
             timetableEntries = repository.allTimetableEntries.first(),
             sessions = repository.allSessions.first(),
             units = repository.allUnits.first(),
-            holidays = repository.allHolidays.first()
+            holidays = repository.allHolidays.first(),
+            events = repository.allEvents.first()
         )
         gson.toJson(backup)
     }
@@ -1050,7 +1110,7 @@ object ExportImportUtils {
         val allUnits = repository.allUnits.first()
 
         val sb = StringBuilder()
-        sb.append("Subject Name,Subject Code,Subject Type,Conducted Units,Present Units,Absent Units,Cancelled Units,Current Attendance %,Target %,Status\n")
+        sb.append("Subject Name,Subject Code,Subject Type,Conducted Units,Present Units,Absent Units,Cancelled Units,Event Attended Units,Current Attendance %,Target %,Status\n")
 
         for (subject in subjects) {
             val subjectSessions = allSessions.filter { it.subjectId == subject.id }
@@ -1069,6 +1129,7 @@ object ExportImportUtils {
             sb.append("${summary.presentUnits},")
             sb.append("${summary.absentUnits},")
             sb.append("${summary.cancelledUnits},")
+            sb.append("${summary.eventAttendedUnits},")
             sb.append("${String.format(Locale.US, "%.2f", summary.percentage)}%,")
             sb.append("${subject.targetPercentage}%,")
             sb.append("${csvCell(summary.statusMessage)}\n")

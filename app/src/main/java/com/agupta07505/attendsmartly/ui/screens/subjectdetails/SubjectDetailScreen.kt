@@ -116,7 +116,9 @@ fun SubjectDetailScreen(
                                 AttendanceDonutChart(
                                     presentUnits = summary.presentUnits,
                                     absentUnits = summary.absentUnits,
-                                    cancelledUnits = summary.cancelledUnits
+                                    cancelledUnits = summary.cancelledUnits,
+                                    bunkedUnits = summary.bunkedUnits,
+                                    eventAttendedUnits = summary.eventAttendedUnits
                                 )
 
                                 Column(
@@ -146,6 +148,13 @@ fun SubjectDetailScreen(
                                         fontSize = 13.sp,
                                         color = com.agupta07505.attendsmartly.ui.theme.StatusAbsent
                                     )
+                                    if (summary.eventAttendedUnits > 0) {
+                                        Text(
+                                            text = "Event Attended: ${summary.eventAttendedUnits} Units (uncounted)",
+                                            fontSize = 12.sp,
+                                            color = com.agupta07505.attendsmartly.ui.theme.StatusEventAttended
+                                        )
+                                    }
                                 }
                             }
 

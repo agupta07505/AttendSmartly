@@ -12,5 +12,16 @@ enum class AttendanceStatus {
     PRESENT,
     ABSENT,
     CANCELLED,
-    BUNKED
+    BUNKED,
+    EVENT_ATTENDED;
+
+    val displayLabel: String
+        get() = when (this) {
+            UNMARKED -> "Unmarked"
+            PRESENT -> "Present"
+            ABSENT -> "Absent"
+            CANCELLED -> "Cancelled"
+            BUNKED -> "Bunked"
+            EVENT_ATTENDED -> "Event Attended"
+        }
 }

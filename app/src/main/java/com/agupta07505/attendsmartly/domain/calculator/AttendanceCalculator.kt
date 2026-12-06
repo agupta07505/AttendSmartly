@@ -22,13 +22,16 @@ data class AttendanceSummary(
     val targetPercentage: Double,
     val safeBunks: Int,
     val requiredUnitsToTarget: Int,
-    val statusMessage: String
+    val statusMessage: String,
+    val eventAttendedUnits: Int = 0
 )
 
 object AttendanceCalculator {
 
     /**
      * Calculates the attendance summary for given unit statuses and a target percentage.
+     * Note: Both CANCELLED and EVENT_ATTENDED units are excluded from Present, Absent,
+     * and totalConductedUnits unless the user explicitly marks them Present or Absent.
      */
     fun calculate(
         statuses: List<AttendanceStatus>,
@@ -38,13 +41,15 @@ object AttendanceCalculator {
         val absentCount = statuses.count { it == AttendanceStatus.ABSENT }
         val bunkedCount = statuses.count { it == AttendanceStatus.BUNKED }
         val cancelledCount = statuses.count { it == AttendanceStatus.CANCELLED }
-        
+        val eventAttendedCount = statuses.count { it == AttendanceStatus.EVENT_ATTENDED }
+
         return calculate(
             presentUnits = presentCount,
             absentUnits = absentCount + bunkedCount,
             cancelledUnits = cancelledCount,
             bunkedUnits = bunkedCount,
-            targetPercentage = targetPercentage
+            targetPercentage = targetPercentage,
+            eventAttendedUnits = eventAttendedCount
         )
     }
 
@@ -56,7 +61,8 @@ object AttendanceCalculator {
         absentUnits: Int,
         cancelledUnits: Int = 0,
         bunkedUnits: Int = 0,
-        targetPercentage: Double = 75.0
+        targetPercentage: Double = 75.0,
+        eventAttendedUnits: Int = 0
     ): AttendanceSummary {
         val safeTarget = targetPercentage.coerceIn(1.0, 100.0)
         val P = presentUnits.toDouble()
@@ -108,7 +114,8 @@ object AttendanceCalculator {
             targetPercentage = safeTarget,
             safeBunks = safeBunks,
             requiredUnitsToTarget = requiredUnits,
-            statusMessage = statusMessage
+            statusMessage = statusMessage,
+            eventAttendedUnits = eventAttendedUnits
         )
     }
 

@@ -9,6 +9,7 @@ package com.agupta07505.attendsmartly.domain.model
 
 import com.agupta07505.attendsmartly.data.local.entity.AttendanceSessionEntity
 import com.agupta07505.attendsmartly.data.local.entity.AttendanceUnitEntity
+import com.agupta07505.attendsmartly.data.local.entity.EventEntity
 import com.agupta07505.attendsmartly.data.local.entity.SubjectEntity
 import com.agupta07505.attendsmartly.data.local.entity.TimetableEntryEntity
 
@@ -29,6 +30,7 @@ data class ClassScheduleItem(
     val units: List<AttendanceUnitEntity>,
     val isHoliday: Boolean = false,
     val holidayTitle: String? = null,
+    val matchedEvent: EventEntity? = null,
     val isRescheduledAway: Boolean = session?.rescheduledToDate != null,
     val rescheduledToDate: String? = session?.rescheduledToDate,
     val rescheduledToTime: String? = session?.rescheduledToTime,

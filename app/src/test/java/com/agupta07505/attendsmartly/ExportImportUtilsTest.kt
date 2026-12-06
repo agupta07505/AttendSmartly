@@ -8,11 +8,13 @@
 package com.agupta07505.attendsmartly
 
 import com.agupta07505.attendsmartly.data.local.dao.AttendanceDao
+import com.agupta07505.attendsmartly.data.local.dao.EventDao
 import com.agupta07505.attendsmartly.data.local.dao.HolidayDao
 import com.agupta07505.attendsmartly.data.local.dao.SubjectDao
 import com.agupta07505.attendsmartly.data.local.dao.TimetableDao
 import com.agupta07505.attendsmartly.data.local.entity.AttendanceSessionEntity
 import com.agupta07505.attendsmartly.data.local.entity.AttendanceUnitEntity
+import com.agupta07505.attendsmartly.data.local.entity.EventEntity
 import com.agupta07505.attendsmartly.data.local.entity.HolidayEntity
 import com.agupta07505.attendsmartly.data.local.entity.SubjectEntity
 import com.agupta07505.attendsmartly.data.local.entity.TimetableEntryEntity
@@ -141,12 +143,67 @@ class ExportImportUtilsTest {
         val u3 = AttendanceUnitEntity(sessionId = 1, unitIndex = 2, status = "CANCELED")
         val u4 = AttendanceUnitEntity(sessionId = 1, unitIndex = 3, status = "YES")
         val u5 = AttendanceUnitEntity(sessionId = 1, unitIndex = 4, status = "NO")
+        val u6 = AttendanceUnitEntity(sessionId = 1, unitIndex = 5, status = "EVENT_ATTENDED")
+        val u7 = AttendanceUnitEntity(sessionId = 1, unitIndex = 6, status = "OD")
 
         assertEquals("PRESENT", ExportImportUtils.sanitizeUnit(u1, 10).status)
         assertEquals("ABSENT", ExportImportUtils.sanitizeUnit(u2, 10).status)
         assertEquals("CANCELLED", ExportImportUtils.sanitizeUnit(u3, 10).status)
         assertEquals("PRESENT", ExportImportUtils.sanitizeUnit(u4, 10).status)
         assertEquals("ABSENT", ExportImportUtils.sanitizeUnit(u5, 10).status)
+        assertEquals("EVENT_ATTENDED", ExportImportUtils.sanitizeUnit(u6, 10).status)
+        assertEquals("EVENT_ATTENDED", ExportImportUtils.sanitizeUnit(u7, 10).status)
+    }
+
+    @Test
+    fun testEventBackupExportAndRestoreRoundTrip() = runBlocking {
+        val repo = createInMemoryRepository()
+        val subId = repo.insertSubject(SubjectEntity(name = "Algorithms", code = "CS301"))
+        val sessId = repo.createOrUpdateSessionWithUnits(
+            AttendanceSessionEntity(
+                subjectId = subId,
+                sessionDate = "2026-12-06",
+                startTime = "10:00",
+                endTime = "11:00",
+                expectedUnitCount = 1,
+                notes = "Event: Hackathon"
+            ),
+            listOf(AttendanceUnitEntity(sessionId = 0, unitIndex = 0, status = "EVENT_ATTENDED"))
+        )
+        assertTrue(sessId > 0)
+        repo.insertEventRaw(
+            EventEntity(
+                date = "2026-12-06",
+                title = "Hackathon",
+                startTime = "09:30",
+                endTime = "16:00",
+                location = "Main Hall",
+                organizer = "IEEE",
+                notes = "Winner"
+            )
+        )
+
+        val json = ExportImportUtils.exportToJson(repo)
+        val restoredRepo = createInMemoryRepository()
+        val (ok, msg) = ExportImportUtils.restoreFromJson(json, restoredRepo)
+        assertTrue("Restore failed: $msg", ok)
+
+        val restoredEvents = restoredRepo.allEvents.first()
+        assertEquals(1, restoredEvents.size)
+        assertEquals("Hackathon", restoredEvents[0].title)
+        assertEquals("09:30", restoredEvents[0].startTime)
+        assertEquals("16:00", restoredEvents[0].endTime)
+        assertEquals("Main Hall", restoredEvents[0].location)
+        assertEquals("IEEE", restoredEvents[0].organizer)
+        assertEquals("Winner", restoredEvents[0].notes)
+
+        val restoredUnits = restoredRepo.allUnits.first()
+        assertEquals(1, restoredUnits.size)
+        assertEquals("EVENT_ATTENDED", restoredUnits[0].status)
+
+        // Second restore should not duplicate identical event
+        ExportImportUtils.restoreFromJson(json, restoredRepo)
+        assertEquals(1, restoredRepo.allEvents.first().size)
     }
 
     @Test
@@ -738,12 +795,14 @@ class ExportImportUtilsTest {
         val sessions = MutableStateFlow<List<AttendanceSessionEntity>>(emptyList())
         val unitsFlow = MutableStateFlow<List<AttendanceUnitEntity>>(emptyList())
         val holidays = MutableStateFlow<List<HolidayEntity>>(emptyList())
+        val events = MutableStateFlow<List<EventEntity>>(emptyList())
 
         var nextSubId = 1L
         var nextEntryId = 1L
         var nextSessionId = 1L
         var nextUnitId = 1L
         var nextHolidayId = 1L
+        var nextEventId = 1L
 
         val subjectDao = object : SubjectDao {
             override fun getActiveSubjects(): Flow<List<SubjectEntity>> = subjects.map { list -> list.filter { !it.isArchived } }
@@ -886,6 +945,32 @@ class ExportImportUtilsTest {
             }
         }
 
-        return AttendSmartlyRepository(subjectDao, timetableDao, attendanceDao, holidayDao)
+        val eventDao = object : EventDao {
+            override fun getAllEvents(): Flow<List<EventEntity>> = events
+            override fun getEventsForDate(date: String): Flow<List<EventEntity>> =
+                events.map { it.filter { ev -> ev.date == date } }
+            override suspend fun getEventsForDateSync(date: String): List<EventEntity> =
+                events.value.filter { it.date == date }
+            override suspend fun getEventById(id: Long): EventEntity? =
+                events.value.firstOrNull { it.id == id }
+            override suspend fun insertEvent(event: EventEntity): Long {
+                val id = if (event.id > 0) event.id else nextEventId++
+                val copy = event.copy(id = id)
+                events.value = events.value.filterNot { it.id == id } + copy
+                return id
+            }
+            override suspend fun updateEvent(event: EventEntity) {
+                events.value = events.value.map { if (it.id == event.id) event else it }
+            }
+            override suspend fun deleteEvent(event: EventEntity) = deleteEventById(event.id)
+            override suspend fun deleteEventById(id: Long) {
+                events.value = events.value.filterNot { it.id == id }
+            }
+            override suspend fun deleteAllEvents() {
+                events.value = emptyList()
+            }
+        }
+
+        return AttendSmartlyRepository(subjectDao, timetableDao, attendanceDao, holidayDao, eventDao)
     }
 }

@@ -31,7 +31,7 @@ import androidx.compose.ui.unit.sp
 import com.agupta07505.attendsmartly.ui.components.AttendanceDonutChart
 import com.agupta07505.attendsmartly.ui.components.AttendanceProgressCard
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun AnalyticsScreen(
     viewModel: AnalyticsViewModel,
@@ -127,12 +127,14 @@ fun AnalyticsScreen(
                             presentUnits = state.overallSummary.presentUnits,
                             absentUnits = state.overallSummary.absentUnits,
                             cancelledUnits = state.overallSummary.cancelledUnits,
-                            bunkedUnits = state.overallSummary.bunkedUnits
+                            bunkedUnits = state.overallSummary.bunkedUnits,
+                            eventAttendedUnits = state.overallSummary.eventAttendedUnits
                         )
 
-                        Row(
+                        FlowRow(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceEvenly
+                            horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                 Box(modifier = Modifier.size(10.dp).clip(CircleShape).background(com.agupta07505.attendsmartly.ui.theme.StatusPresent))
@@ -149,6 +151,10 @@ fun AnalyticsScreen(
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                 Box(modifier = Modifier.size(10.dp).clip(CircleShape).background(com.agupta07505.attendsmartly.ui.theme.StatusCancelled))
                                 Text("Cancelled: ${state.overallSummary.cancelledUnits}", fontSize = 11.sp)
+                            }
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Box(modifier = Modifier.size(10.dp).clip(CircleShape).background(com.agupta07505.attendsmartly.ui.theme.StatusEventAttended))
+                                Text("Event: ${state.overallSummary.eventAttendedUnits}", fontSize = 11.sp)
                             }
                         }
                     }

@@ -146,6 +146,15 @@ fun EditUnitBottomSheet(
                                     { Icon(Icons.Default.Cancel, null, modifier = Modifier.size(16.dp)) }
                                 } else null
                             )
+
+                            FilterChip(
+                                selected = currentStatus == AttendanceStatus.EVENT_ATTENDED,
+                                onClick = { onUnitStatusChange(unit.id, AttendanceStatus.EVENT_ATTENDED) },
+                                label = { Text("Event") },
+                                leadingIcon = if (currentStatus == AttendanceStatus.EVENT_ATTENDED) {
+                                    { Icon(Icons.Default.EmojiEvents, null, modifier = Modifier.size(16.dp)) }
+                                } else null
+                            )
                         }
                     }
                 }
@@ -227,6 +236,23 @@ fun EditUnitBottomSheet(
                     Spacer(modifier = Modifier.width(4.dp))
                     Text("Reset")
                 }
+            }
+
+            OutlinedButton(
+                onClick = {
+                    onMarkAllStatus(AttendanceStatus.EVENT_ATTENDED)
+                    onDismiss()
+                },
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Icon(
+                    Icons.Default.EmojiEvents,
+                    null,
+                    tint = com.agupta07505.attendsmartly.ui.theme.StatusEventAttended,
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("Mark Event Attended (Does not count as Present/Absent)")
             }
 
             OutlinedButton(

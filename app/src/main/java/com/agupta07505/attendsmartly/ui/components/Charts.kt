@@ -24,6 +24,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.agupta07505.attendsmartly.ui.theme.StatusAbsent
 import com.agupta07505.attendsmartly.ui.theme.StatusCancelled
+import com.agupta07505.attendsmartly.ui.theme.StatusEventAttended
 import com.agupta07505.attendsmartly.ui.theme.StatusPresent
 
 @Composable
@@ -32,9 +33,10 @@ fun AttendanceDonutChart(
     absentUnits: Int,
     cancelledUnits: Int,
     bunkedUnits: Int = 0,
+    eventAttendedUnits: Int = 0,
     modifier: Modifier = Modifier.size(160.dp)
 ) {
-    val total = (presentUnits + absentUnits + bunkedUnits + cancelledUnits).toFloat()
+    val total = (presentUnits + absentUnits + bunkedUnits + cancelledUnits + eventAttendedUnits).toFloat()
 
     Box(
         modifier = modifier,
@@ -60,6 +62,7 @@ fun AttendanceDonutChart(
                 val absentSweep = (absentUnits / total) * 360f
                 val bunkedSweep = (bunkedUnits / total) * 360f
                 val cancelledSweep = (cancelledUnits / total) * 360f
+                val eventSweep = (eventAttendedUnits / total) * 360f
 
                 var startAngle = -90f
 
@@ -107,6 +110,19 @@ fun AttendanceDonutChart(
                         color = StatusCancelled,
                         startAngle = startAngle,
                         sweepAngle = cancelledSweep,
+                        useCenter = false,
+                        topLeft = topLeft,
+                        size = arcSize,
+                        style = Stroke(width = strokeWidth)
+                    )
+                    startAngle += cancelledSweep
+                }
+
+                if (eventSweep > 0) {
+                    drawArc(
+                        color = StatusEventAttended,
+                        startAngle = startAngle,
+                        sweepAngle = eventSweep,
                         useCenter = false,
                         topLeft = topLeft,
                         size = arcSize,

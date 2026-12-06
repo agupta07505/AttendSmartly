@@ -60,6 +60,7 @@ val OutlineVariantDark = Color(0xFF49454F)
 val StatusPresent = Color(0xFF2E7D32) // Green
 val StatusAbsent = Color(0xFFC62828)  // Red
 val StatusCancelled = Color(0xFFED6C02) // Amber/Orange
+val StatusEventAttended = Color(0xFF00897B) // Teal
 val StatusUnmarked = Color(0xFF757575)  // Neutral Gray
 
 // Preset Subject Palette Colors

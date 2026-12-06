@@ -9,6 +9,7 @@ package com.agupta07505.attendsmartly.ui.components
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -30,6 +31,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.agupta07505.attendsmartly.data.local.entity.AttendanceSessionEntity
 import com.agupta07505.attendsmartly.data.local.entity.AttendanceUnitEntity
+import com.agupta07505.attendsmartly.data.local.entity.EventEntity
 import com.agupta07505.attendsmartly.data.local.entity.SubjectEntity
 import com.agupta07505.attendsmartly.data.local.entity.TimetableEntryEntity
 import com.agupta07505.attendsmartly.domain.calculator.AutoAttendanceWindowHelper
@@ -52,6 +54,7 @@ fun ClassCard(
     onCancelReschedule: () -> Unit = {},
     defaultDwellMinutes: Int = 5,
     defaultCheckTiming: String = "FULL_CLASS",
+    matchedEvent: EventEntity? = null,
     modifier: Modifier = Modifier
 ) {
     val subjectColor = Color(subject.colorValue.toInt())
@@ -64,6 +67,7 @@ fun ClassCard(
     val absentCount = units.count { it.status == AttendanceStatus.ABSENT.name }
     val bunkedCount = units.count { it.status == AttendanceStatus.BUNKED.name }
     val cancelledCount = units.count { it.status == AttendanceStatus.CANCELLED.name }
+    val eventCount = units.count { it.status == AttendanceStatus.EVENT_ATTENDED.name }
     val markedCount = units.count { it.status != AttendanceStatus.UNMARKED.name }
     val isMarked = markedCount > 0
 
@@ -73,7 +77,12 @@ fun ClassCard(
         absentCount == expectedUnits -> "Absent"
         bunkedCount == expectedUnits -> "Bunked"
         cancelledCount == expectedUnits -> "Cancelled"
-        markedCount > 0 -> "Partial ($presentCount/$expectedUnits)"
+        eventCount == expectedUnits -> "Event Attended"
+        markedCount > 0 -> when {
+            presentCount > 0 -> "Partial ($presentCount/$expectedUnits Present)"
+            eventCount > 0 -> "Partial ($eventCount/$expectedUnits Event)"
+            else -> "Partial ($presentCount/$expectedUnits)"
+        }
         else -> "Unmarked"
     }
 
@@ -85,6 +94,7 @@ fun ClassCard(
     Card(
         modifier = modifier
             .fillMaxWidth()
+            .clickable { onMoreOptions() }
             .testTag("class_card_${timetableEntry.id}"),
         shape = RoundedCornerShape(24.dp),
         colors = CardDefaults.cardColors(
@@ -276,6 +286,17 @@ fun ClassCard(
                             modifier = Modifier.size(18.dp)
                         )
                     }
+                    IconButton(
+                        onClick = onMoreOptions,
+                        modifier = Modifier.size(32.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.MoreVert,
+                            contentDescription = "Edit Units / Event",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
                 }
             }
 
@@ -380,6 +401,68 @@ fun ClassCard(
                     }
                 }
 
+                // Event Attended Banner (when marked EVENT_ATTENDED or matched to an Event)
+                if (eventCount > 0 || matchedEvent != null) {
+                    val eventColor = com.agupta07505.attendsmartly.ui.theme.StatusEventAttended
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = CardDefaults.cardColors(
+                            containerColor = eventColor.copy(alpha = 0.12f)
+                        ),
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.EmojiEvents,
+                                contentDescription = null,
+                                tint = eventColor,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = if (matchedEvent != null) {
+                                        "Event: ${matchedEvent.title} (${DateUtils.formatTime(matchedEvent.startTime)}–${DateUtils.formatTime(matchedEvent.endTime)})"
+                                    } else {
+                                        "Marked as Event Attended"
+                                    },
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = eventColor
+                                )
+                                val detailParts = listOfNotNull(
+                                    matchedEvent?.location?.takeIf { it.isNotBlank() },
+                                    matchedEvent?.organizer?.takeIf { it.isNotBlank() },
+                                    matchedEvent?.notes?.takeIf { it.isNotBlank() }
+                                )
+                                if (detailParts.isNotEmpty()) {
+                                    Text(
+                                        text = detailParts.joinToString(" • "),
+                                        fontSize = 11.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                Text(
+                                    text = if (eventCount > 0) {
+                                        "Does not count as Present or Absent unless you tap Present or Absent below."
+                                    } else {
+                                        "Overlaps event window — user mark overrides event status."
+                                    },
+                                    fontSize = 10.5.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                }
+
                 // Unit Progress & Segmented Bar
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -404,6 +487,7 @@ fun ClassCard(
                                         AttendanceStatus.ABSENT -> com.agupta07505.attendsmartly.ui.theme.StatusAbsent
                                         AttendanceStatus.BUNKED -> com.agupta07505.attendsmartly.ui.theme.StatusAbsent
                                         AttendanceStatus.CANCELLED -> com.agupta07505.attendsmartly.ui.theme.StatusCancelled
+                                        AttendanceStatus.EVENT_ATTENDED -> com.agupta07505.attendsmartly.ui.theme.StatusEventAttended
                                         AttendanceStatus.UNMARKED -> MaterialTheme.colorScheme.outlineVariant
                                     }
                                     Box(

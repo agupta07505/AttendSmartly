@@ -87,7 +87,7 @@ fun AttendanceHistoryScreen(
                         FilterChip(
                             selected = selectedStatusFilter == st,
                             onClick = { viewModel.selectStatusFilter(st) },
-                            label = { Text(st.name.lowercase().replaceFirstChar { it.uppercase() }) }
+                            label = { Text(st.displayLabel) }
                         )
                     }
                 }

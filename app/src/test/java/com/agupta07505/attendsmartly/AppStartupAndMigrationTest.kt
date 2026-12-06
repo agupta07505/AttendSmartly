@@ -99,6 +99,25 @@ class AppStartupAndMigrationTest {
         assertEquals("MIGRATION_1_3 must be idempotent", queryCountBefore, executedQueries.size)
     }
 
+    @Test
+    fun testMigration3To4And1To4CreateEventsTable() {
+        val tables = mutableMapOf(
+            "subjects" to mutableSetOf("id", "name", "code", "type"),
+            "timetable_entries" to mutableSetOf("id", "subjectId", "dayOfWeek"),
+            "attendance_sessions" to mutableSetOf("id", "subjectId", "sessionDate")
+        )
+        val executedQueries = mutableListOf<String>()
+        val dbProxy = createMockDb(tables, executedQueries)
+
+        AppDatabase.MIGRATION_1_4.migrate(dbProxy)
+
+        assertTrue(executedQueries.any { it.contains("CREATE TABLE IF NOT EXISTS `events`") })
+        assertTrue(executedQueries.any { it.contains("`title` TEXT NOT NULL") && it.contains("`startTime` TEXT NOT NULL") && it.contains("`endTime` TEXT NOT NULL") })
+        assertTrue(tables["subjects"]!!.contains("latitude"))
+        assertTrue(tables["timetable_entries"]!!.contains("autoMarkWindowStart"))
+        assertTrue(tables["attendance_sessions"]!!.contains("autoMarked"))
+    }
+
     private fun createMockDb(
         tables: MutableMap<String, MutableSet<String>>,
         executedQueries: MutableList<String>

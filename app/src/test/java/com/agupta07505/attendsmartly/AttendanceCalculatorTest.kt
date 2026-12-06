@@ -93,5 +93,48 @@ class AttendanceCalculatorTest {
         assertEquals(83.33, summary.percentage, 0.01)
         assertTrue(summary.percentage >= 75.0)
     }
+
+    @Test
+    fun testEventAttendedDoesNotCountAsPresentOrAbsentUnlessMarked() {
+        // 4 Present, 1 Absent, 3 Event Attended -> Conducted must be 5 (4 + 1), percentage = 80.0%
+        val withEvents = listOf(
+            AttendanceStatus.PRESENT,
+            AttendanceStatus.PRESENT,
+            AttendanceStatus.PRESENT,
+            AttendanceStatus.PRESENT,
+            AttendanceStatus.ABSENT,
+            AttendanceStatus.EVENT_ATTENDED,
+            AttendanceStatus.EVENT_ATTENDED,
+            AttendanceStatus.EVENT_ATTENDED
+        )
+        val summary = AttendanceCalculator.calculate(withEvents, targetPercentage = 75.0)
+        assertEquals(5, summary.totalConductedUnits)
+        assertEquals(4, summary.presentUnits)
+        assertEquals(1, summary.absentUnits)
+        assertEquals(3, summary.eventAttendedUnits)
+        assertEquals(80.0, summary.percentage, 0.01)
+
+        // Only EVENT_ATTENDED units -> 0 conducted, 0 present, 0 absent
+        val onlyEvents = AttendanceCalculator.calculate(
+            listOf(AttendanceStatus.EVENT_ATTENDED, AttendanceStatus.EVENT_ATTENDED),
+            targetPercentage = 75.0
+        )
+        assertEquals(0, onlyEvents.totalConductedUnits)
+        assertEquals(0, onlyEvents.presentUnits)
+        assertEquals(0, onlyEvents.absentUnits)
+        assertEquals(2, onlyEvents.eventAttendedUnits)
+        assertEquals(0.0, onlyEvents.percentage, 0.01)
+
+        // If user overrides one EVENT_ATTENDED to PRESENT and one to ABSENT -> both now count!
+        val afterUserOverrides = AttendanceCalculator.calculate(
+            listOf(AttendanceStatus.PRESENT, AttendanceStatus.ABSENT),
+            targetPercentage = 75.0
+        )
+        assertEquals(2, afterUserOverrides.totalConductedUnits)
+        assertEquals(1, afterUserOverrides.presentUnits)
+        assertEquals(1, afterUserOverrides.absentUnits)
+        assertEquals(0, afterUserOverrides.eventAttendedUnits)
+        assertEquals(50.0, afterUserOverrides.percentage, 0.01)
+    }
 }
 

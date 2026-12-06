@@ -8,6 +8,7 @@
 package com.agupta07505.attendsmartly.ui.screens.home
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -30,15 +31,18 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.agupta07505.attendsmartly.data.local.entity.EventEntity
 import com.agupta07505.attendsmartly.domain.model.ClassScheduleItem
 import com.agupta07505.attendsmartly.location.AutoAttendanceScheduler
 import com.agupta07505.attendsmartly.location.LocationAttendanceManager
 import com.agupta07505.attendsmartly.location.LocationCheckResult
+import com.agupta07505.attendsmartly.ui.components.AddEditEventDialog
 import com.agupta07505.attendsmartly.ui.components.AddExtraClassDialog
 import com.agupta07505.attendsmartly.ui.components.AttendanceProgressCard
 import com.agupta07505.attendsmartly.ui.components.ClassCard
 import com.agupta07505.attendsmartly.ui.components.EditUnitBottomSheet
 import com.agupta07505.attendsmartly.ui.components.RescheduleClassDialog
+import com.agupta07505.attendsmartly.ui.theme.StatusEventAttended
 import com.agupta07505.attendsmartly.util.DateUtils
 import kotlinx.coroutines.launch
 import java.time.Instant
@@ -61,6 +65,7 @@ fun HomeScreen(
     val todaySchedules by viewModel.todaySchedules.collectAsState()
     val overallSummary by viewModel.overallSummary.collectAsState()
     val allActiveSubjects by viewModel.allActiveSubjects.collectAsState()
+    val selectedDateEvents by viewModel.selectedDateEvents.collectAsState()
 
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
@@ -69,6 +74,9 @@ fun HomeScreen(
     var reschedulingItem by remember { mutableStateOf<ClassScheduleItem?>(null) }
     var showGeneralRescheduleDialog by remember { mutableStateOf(false) }
     var showAddExtraClassDialog by remember { mutableStateOf(false) }
+    var showEventDialog by remember { mutableStateOf(false) }
+    var editingEvent by remember { mutableStateOf<EventEntity?>(null) }
+    var eventToDelete by remember { mutableStateOf<EventEntity?>(null) }
     var showFabMenu by remember { mutableStateOf(false) }
     var showDatePickerDialog by remember { mutableStateOf(false) }
 
@@ -189,6 +197,17 @@ fun HomeScreen(
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                         horizontalAlignment = Alignment.End
                     ) {
+                        ExtendedFloatingActionButton(
+                            onClick = {
+                                showFabMenu = false
+                                showEventDialog = true
+                            },
+                            containerColor = StatusEventAttended,
+                            contentColor = Color.White,
+                            icon = { Icon(Icons.Default.EmojiEvents, null) },
+                            text = { Text("Log Attended Event") },
+                            modifier = Modifier.testTag("home_fab_add_event")
+                        )
                         ExtendedFloatingActionButton(
                             onClick = {
                                 showFabMenu = false
@@ -407,6 +426,100 @@ fun HomeScreen(
                     }
                 }
 
+                // Attended Events Logged for Selected Date
+                if (selectedDateEvents.isNotEmpty()) {
+                    itemsIndexed(
+                        items = selectedDateEvents,
+                        key = { index, ev -> "event_${ev.id}_$index" }
+                    ) { _, ev ->
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = StatusEventAttended.copy(alpha = 0.12f),
+                            border = BorderStroke(1.dp, StatusEventAttended.copy(alpha = 0.4f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = StatusEventAttended.copy(alpha = 0.2f)
+                                ) {
+                                    Icon(
+                                        Icons.Default.EmojiEvents,
+                                        contentDescription = null,
+                                        tint = StatusEventAttended,
+                                        modifier = Modifier
+                                            .padding(8.dp)
+                                            .size(20.dp)
+                                    )
+                                }
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Text(
+                                        text = ev.title,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Text(
+                                        text = "${DateUtils.formatTime(ev.startTime)} – ${DateUtils.formatTime(ev.endTime)}${if (ev.location.isNotBlank()) " • ${ev.location}" else ""}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = StatusEventAttended,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    val subInfo = listOfNotNull(
+                                        ev.organizer.takeIf { it.isNotBlank() }?.let { "Organizer: $it" },
+                                        ev.notes.takeIf { it.isNotBlank() }
+                                    )
+                                    if (subInfo.isNotEmpty()) {
+                                        Text(
+                                            text = subInfo.joinToString(" • "),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    Text(
+                                        text = "Overlapping classes marked Event Attended (excluded unless marked Present/Absent).",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Row {
+                                    IconButton(
+                                        onClick = { editingEvent = ev },
+                                        modifier = Modifier.size(34.dp)
+                                    ) {
+                                        Icon(
+                                            Icons.Default.Edit,
+                                            contentDescription = "Edit Event",
+                                            tint = StatusEventAttended,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = { eventToDelete = ev },
+                                        modifier = Modifier.size(34.dp)
+                                    ) {
+                                        Icon(
+                                            Icons.Default.Delete,
+                                            contentDescription = "Delete Event",
+                                            tint = MaterialTheme.colorScheme.error,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
                 // Overall Progress Summary Card - Clean view without Safe Bunk and Goal Status
                 item {
                     AttendanceProgressCard(
@@ -421,16 +534,35 @@ fun HomeScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(
-                            text = if (selectedDate == LocalDate.now()) "Today's Classes" else "Classes on ${DateUtils.formatDateToHuman(selectedDateIso)}",
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.Bold
-                        )
-                        if (todaySchedules.isNotEmpty()) {
+                        Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "${todaySchedules.size} scheduled",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                text = if (selectedDate == LocalDate.now()) "Today's Classes" else "Classes on ${DateUtils.formatDateToHuman(selectedDateIso)}",
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.Bold
+                            )
+                            if (todaySchedules.isNotEmpty()) {
+                                Text(
+                                    text = "${todaySchedules.size} scheduled",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        TextButton(
+                            onClick = { showEventDialog = true },
+                            enabled = isSelectedDateInSemester
+                        ) {
+                            Icon(
+                                Icons.Default.EmojiEvents,
+                                contentDescription = null,
+                                tint = StatusEventAttended,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                text = "Log Event",
+                                color = StatusEventAttended,
+                                fontWeight = FontWeight.SemiBold
                             )
                         }
                     }
@@ -539,7 +671,8 @@ fun HomeScreen(
                                 }
                             },
                             defaultDwellMinutes = userPreferences.autoAttendanceDwellMinutes,
-                            defaultCheckTiming = userPreferences.autoAttendanceCheckTiming
+                            defaultCheckTiming = userPreferences.autoAttendanceCheckTiming,
+                            matchedEvent = item.matchedEvent
                         )
                     }
                 }
@@ -677,6 +810,75 @@ fun HomeScreen(
                 }
             },
             onDismiss = { showAddExtraClassDialog = false }
+        )
+    }
+
+    // Add / Edit Attended Event Dialog
+    if (showEventDialog || editingEvent != null) {
+        AddEditEventDialog(
+            initialEvent = editingEvent,
+            currentDateIso = selectedDateIso,
+            loadClassesForDate = { date -> viewModel.getClassesForDatePreview(date) },
+            onConfirm = { event, overrideExisting ->
+                val isUpdate = editingEvent != null
+                viewModel.saveEvent(event, overrideExisting) { markedCount ->
+                    scope.launch {
+                        val actionVerb = if (isUpdate) "Updated" else "Saved"
+                        val classSummary = if (markedCount > 0) {
+                            " • Marked $markedCount class${if (markedCount == 1) "" else "es"} as Event Attended"
+                        } else {
+                            ""
+                        }
+                        snackbarHostState.showSnackbar("$actionVerb '${event.title}'$classSummary")
+                    }
+                }
+                showEventDialog = false
+                editingEvent = null
+            },
+            onDismiss = {
+                showEventDialog = false
+                editingEvent = null
+            }
+        )
+    }
+
+    // Delete Event Confirmation Dialog
+    eventToDelete?.let { ev ->
+        AlertDialog(
+            onDismissRequest = { eventToDelete = null },
+            icon = {
+                Icon(
+                    Icons.Default.DeleteForever,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.error
+                )
+            },
+            title = { Text("Remove Event?", fontWeight = FontWeight.Bold) },
+            text = {
+                Text(
+                    "Remove '${ev.title}' (${DateUtils.formatTime(ev.startTime)}–${DateUtils.formatTime(ev.endTime)})? " +
+                        "Any classes still marked Event Attended during this time will revert to Unmarked, while classes you marked Present or Absent remain untouched."
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        viewModel.deleteEvent(ev.id)
+                        eventToDelete = null
+                        scope.launch {
+                            snackbarHostState.showSnackbar("Event removed")
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+                ) {
+                    Text("Remove")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { eventToDelete = null }) {
+                    Text("Cancel")
+                }
+            }
         )
     }
 }
