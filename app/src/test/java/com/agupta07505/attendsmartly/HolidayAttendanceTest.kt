@@ -67,7 +67,7 @@ class HolidayAttendanceTest {
                 title = "Swapped Range"
             )
         )
-        val saved = repo.getHolidayById(id)!!
+        val saved = repo.allHolidays.first().first { it.id == id }
         assertEquals("2026-11-05", saved.date)
         // endDate < date should clamp to single day
         assertEquals("2026-11-05", saved.effectiveEndDate())

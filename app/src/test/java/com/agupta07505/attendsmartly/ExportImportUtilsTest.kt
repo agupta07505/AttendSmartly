@@ -19,6 +19,7 @@ import com.agupta07505.attendsmartly.data.local.entity.HolidayEntity
 import com.agupta07505.attendsmartly.data.local.entity.SubjectEntity
 import com.agupta07505.attendsmartly.data.local.entity.TimetableEntryEntity
 import com.agupta07505.attendsmartly.data.repository.AttendSmartlyRepository
+import com.agupta07505.attendsmartly.domain.model.AttendanceStatus
 import com.agupta07505.attendsmartly.util.ExportImportUtils
 import com.google.gson.Gson
 import kotlinx.coroutines.flow.Flow
@@ -871,7 +872,8 @@ class ExportImportUtilsTest {
 
         val detailedCsv = ExportImportUtils.exportDetailedReportToCsv(repo, subjectId = subId)
         assertTrue(detailedCsv.contains("Holiday (Winter Break)"))
-        assertTrue(detailedCsv.contains("Total Present: 1 | Total Absent: 1 | Conducted Units: 2"))
+        assertTrue(detailedCsv.contains("Holiday: Winter Break (Not counted)"))
+        assertTrue(detailedCsv.contains("Summary,Conducted: 2,Present: 1,Absent: 1,Cancelled: 0,Event Attended: 0,Attendance: 50.00%,Target: 75%"))
 
         // JSON export + double restore should preserve endDate without duplicating holidays
         val json = ExportImportUtils.exportToJson(repo)
