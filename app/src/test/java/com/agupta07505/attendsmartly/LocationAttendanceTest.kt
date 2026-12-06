@@ -13,6 +13,7 @@ import com.agupta07505.attendsmartly.data.preferences.UserPreferences
 import com.agupta07505.attendsmartly.domain.calculator.AutoAttendanceWindowHelper
 import com.agupta07505.attendsmartly.domain.calculator.AutoAttendanceWindowMode
 import com.agupta07505.attendsmartly.notification.NotificationHelper
+import com.agupta07505.attendsmartly.util.LocationHelper
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
