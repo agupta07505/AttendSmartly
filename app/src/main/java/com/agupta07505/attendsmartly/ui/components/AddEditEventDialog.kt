@@ -45,14 +45,16 @@ import java.util.Locale
 fun AddEditEventDialog(
     initialEvent: EventEntity? = null,
     currentDateIso: String = DateUtils.todayIso(),
+    defaultStartTime: String = "09:00",
+    defaultEndTime: String = "17:00",
     loadClassesForDate: suspend (String) -> List<ClassScheduleItem>,
     onConfirm: (event: EventEntity, overrideExistingMarks: Boolean) -> Unit,
     onDismiss: () -> Unit
 ) {
     var title by remember { mutableStateOf(initialEvent?.title ?: "") }
     var dateIso by remember { mutableStateOf(initialEvent?.date ?: currentDateIso) }
-    var startTime by remember { mutableStateOf(initialEvent?.startTime ?: "09:00") }
-    var endTime by remember { mutableStateOf(initialEvent?.endTime ?: "17:00") }
+    var startTime by remember { mutableStateOf(initialEvent?.startTime ?: defaultStartTime) }
+    var endTime by remember { mutableStateOf(initialEvent?.endTime ?: defaultEndTime) }
     var location by remember { mutableStateOf(initialEvent?.location ?: "") }
     var organizer by remember { mutableStateOf(initialEvent?.organizer ?: "") }
     var notes by remember { mutableStateOf(initialEvent?.notes ?: "") }

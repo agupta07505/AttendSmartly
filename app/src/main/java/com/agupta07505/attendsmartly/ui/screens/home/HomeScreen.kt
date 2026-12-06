@@ -74,8 +74,10 @@ fun HomeScreen(
     var reschedulingItem by remember { mutableStateOf<ClassScheduleItem?>(null) }
     var showGeneralRescheduleDialog by remember { mutableStateOf(false) }
     var showAddExtraClassDialog by remember { mutableStateOf(false) }
+    var eventDialogInitialEvent by remember { mutableStateOf<EventEntity?>(null) }
+    var eventDialogDefaultStart by remember { mutableStateOf("09:00") }
+    var eventDialogDefaultEnd by remember { mutableStateOf("17:00") }
     var showEventDialog by remember { mutableStateOf(false) }
-    var editingEvent by remember { mutableStateOf<EventEntity?>(null) }
     var eventToDelete by remember { mutableStateOf<EventEntity?>(null) }
     var showFabMenu by remember { mutableStateOf(false) }
     var showDatePickerDialog by remember { mutableStateOf(false) }
@@ -200,6 +202,9 @@ fun HomeScreen(
                         ExtendedFloatingActionButton(
                             onClick = {
                                 showFabMenu = false
+                                eventDialogInitialEvent = null
+                                eventDialogDefaultStart = "09:00"
+                                eventDialogDefaultEnd = "17:00"
                                 showEventDialog = true
                             },
                             containerColor = StatusEventAttended,
@@ -493,7 +498,12 @@ fun HomeScreen(
                                 }
                                 Row {
                                     IconButton(
-                                        onClick = { editingEvent = ev },
+                                        onClick = {
+                                            eventDialogInitialEvent = ev
+                                            eventDialogDefaultStart = ev.startTime
+                                            eventDialogDefaultEnd = ev.endTime
+                                            showEventDialog = true
+                                        },
                                         modifier = Modifier.size(34.dp)
                                     ) {
                                         Icon(
@@ -533,35 +543,16 @@ fun HomeScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = if (selectedDate == LocalDate.now()) "Today's Classes" else "Classes on ${DateUtils.formatDateToHuman(selectedDateIso)}",
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold
+                        )
+                        if (todaySchedules.isNotEmpty()) {
                             Text(
-                                text = if (selectedDate == LocalDate.now()) "Today's Classes" else "Classes on ${DateUtils.formatDateToHuman(selectedDateIso)}",
-                                style = MaterialTheme.typography.titleLarge,
-                                fontWeight = FontWeight.Bold
-                            )
-                            if (todaySchedules.isNotEmpty()) {
-                                Text(
-                                    text = "${todaySchedules.size} scheduled",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-                        TextButton(
-                            onClick = { showEventDialog = true },
-                            enabled = isSelectedDateInSemester
-                        ) {
-                            Icon(
-                                Icons.Default.EmojiEvents,
-                                contentDescription = null,
-                                tint = StatusEventAttended,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(Modifier.width(4.dp))
-                            Text(
-                                text = "Log Event",
-                                color = StatusEventAttended,
-                                fontWeight = FontWeight.SemiBold
+                                text = "${todaySchedules.size} scheduled",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                     }
@@ -668,6 +659,18 @@ fun HomeScreen(
                                 scope.launch {
                                     snackbarHostState.showSnackbar("Reschedule reverted.")
                                 }
+                            },
+                            onLogEvent = {
+                                if (item.matchedEvent != null) {
+                                    eventDialogInitialEvent = item.matchedEvent
+                                    eventDialogDefaultStart = item.matchedEvent.startTime
+                                    eventDialogDefaultEnd = item.matchedEvent.endTime
+                                } else {
+                                    eventDialogInitialEvent = null
+                                    eventDialogDefaultStart = item.timetableEntry.startTime
+                                    eventDialogDefaultEnd = item.timetableEntry.endTime
+                                }
+                                showEventDialog = true
                             },
                             defaultDwellMinutes = userPreferences.autoAttendanceDwellMinutes,
                             defaultCheckTiming = userPreferences.autoAttendanceCheckTiming,
@@ -813,13 +816,15 @@ fun HomeScreen(
     }
 
     // Add / Edit Attended Event Dialog
-    if (showEventDialog || editingEvent != null) {
+    if (showEventDialog) {
         AddEditEventDialog(
-            initialEvent = editingEvent,
+            initialEvent = eventDialogInitialEvent,
             currentDateIso = selectedDateIso,
+            defaultStartTime = eventDialogDefaultStart,
+            defaultEndTime = eventDialogDefaultEnd,
             loadClassesForDate = { date -> viewModel.getClassesForDatePreview(date) },
             onConfirm = { event, overrideExisting ->
-                val isUpdate = editingEvent != null
+                val isUpdate = eventDialogInitialEvent != null
                 viewModel.saveEvent(event, overrideExisting) { markedCount ->
                     scope.launch {
                         val actionVerb = if (isUpdate) "Updated" else "Saved"
@@ -832,11 +837,11 @@ fun HomeScreen(
                     }
                 }
                 showEventDialog = false
-                editingEvent = null
+                eventDialogInitialEvent = null
             },
             onDismiss = {
                 showEventDialog = false
-                editingEvent = null
+                eventDialogInitialEvent = null
             }
         )
     }

@@ -52,6 +52,7 @@ fun ClassCard(
     onMoreOptions: () -> Unit = {},
     onReschedule: () -> Unit = {},
     onCancelReschedule: () -> Unit = {},
+    onLogEvent: () -> Unit = {},
     defaultDwellMinutes: Int = 5,
     defaultCheckTiming: String = "FULL_CLASS",
     matchedEvent: EventEntity? = null,
@@ -71,25 +72,14 @@ fun ClassCard(
     val markedCount = units.count { it.status != AttendanceStatus.UNMARKED.name }
     val isMarked = markedCount > 0
 
-    val primaryStatusStr = when {
-        isRescheduledAway -> "Rescheduled"
-        presentCount == expectedUnits -> "Present"
-        absentCount == expectedUnits -> "Absent"
-        bunkedCount == expectedUnits -> "Bunked"
-        cancelledCount == expectedUnits -> "Cancelled"
-        eventCount == expectedUnits -> "Event Attended"
-        markedCount > 0 -> when {
-            presentCount > 0 -> "Partial ($presentCount/$expectedUnits Present)"
-            eventCount > 0 -> "Partial ($eventCount/$expectedUnits Event)"
-            else -> "Partial ($presentCount/$expectedUnits)"
-        }
-        else -> "Unmarked"
-    }
-
     val formattedStartTime = DateUtils.formatTime(timetableEntry.startTime)
     val formattedEndTime = DateUtils.formatTime(timetableEntry.endTime)
     val roomStr = if (timetableEntry.roomOverride.isNotBlank()) timetableEntry.roomOverride else subject.room
     val teacherStr = if (timetableEntry.teacherOverride.isNotBlank()) timetableEntry.teacherOverride else subject.teacherName
+    val subtitleStr = listOfNotNull(
+        roomStr.takeIf { it.isNotBlank() } ?: subject.code.takeIf { it.isNotBlank() },
+        teacherStr.takeIf { it.isNotBlank() }
+    ).joinToString(" • ").ifBlank { subject.type }
 
     Card(
         modifier = modifier
@@ -250,9 +240,11 @@ fun ClassCard(
                         }
                     }
                     Text(
-                        text = "$formattedStartTime - $formattedEndTime • ${if (roomStr.isNotBlank()) roomStr else subject.code}",
+                        text = subtitleStr,
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
 
@@ -271,7 +263,7 @@ fun ClassCard(
                     )
                 }
 
-                // Reschedule Quick Action Button
+                // Reschedule and Log Event Quick Action Buttons
                 if (!isRescheduledAway) {
                     IconButton(
                         onClick = onReschedule,
@@ -287,13 +279,15 @@ fun ClassCard(
                         )
                     }
                     IconButton(
-                        onClick = onMoreOptions,
-                        modifier = Modifier.size(32.dp)
+                        onClick = onLogEvent,
+                        modifier = Modifier
+                            .size(32.dp)
+                            .testTag("btn_log_event_${timetableEntry.id}")
                     ) {
                         Icon(
-                            imageVector = Icons.Default.MoreVert,
-                            contentDescription = "Edit Units / Event",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            imageVector = Icons.Default.EmojiEvents,
+                            contentDescription = "Log Event",
+                            tint = com.agupta07505.attendsmartly.ui.theme.StatusEventAttended,
                             modifier = Modifier.size(18.dp)
                         )
                     }
@@ -463,13 +457,14 @@ fun ClassCard(
                     }
                 }
 
-                // Unit Progress & Segmented Bar
+                // Unit Progress Pills & Class Timing
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Row(
+                        modifier = Modifier.weight(1f),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
@@ -500,11 +495,19 @@ fun ClassCard(
                                 }
                             }
                         }
+                        Icon(
+                            imageVector = Icons.Default.Schedule,
+                            contentDescription = null,
+                            modifier = Modifier.size(14.dp),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                         Text(
-                            text = "$markedCount/$expectedUnits marked ($primaryStatusStr)",
+                            text = "$formattedStartTime - $formattedEndTime",
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.Medium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
 
