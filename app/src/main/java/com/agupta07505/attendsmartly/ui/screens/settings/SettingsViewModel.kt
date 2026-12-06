@@ -11,6 +11,7 @@ import android.content.Context
 import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.agupta07505.attendsmartly.data.local.entity.HolidayEntity
 import com.agupta07505.attendsmartly.data.preferences.UserPreferences
 import com.agupta07505.attendsmartly.data.preferences.UserPreferencesRepository
 import com.agupta07505.attendsmartly.data.repository.AttendSmartlyRepository
@@ -29,6 +30,9 @@ class SettingsViewModel(
 
     val userPreferences: StateFlow<UserPreferences> = preferencesRepository.userPreferencesFlow
         .stateIn(viewModelScope, SharingStarted.Eagerly, UserPreferences())
+
+    val allHolidays: StateFlow<List<HolidayEntity>> = repository.allHolidays
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     fun updateNotificationsEnabled(enabled: Boolean) {
         viewModelScope.launch {
@@ -190,6 +194,19 @@ class SettingsViewModel(
         viewModelScope.launch {
             repository.clearAllData()
             onComplete()
+        }
+    }
+
+    fun saveHoliday(holiday: HolidayEntity, onComplete: () -> Unit = {}) {
+        viewModelScope.launch {
+            repository.saveHoliday(holiday)
+            onComplete()
+        }
+    }
+
+    fun deleteHoliday(id: Long) {
+        viewModelScope.launch {
+            repository.deleteHoliday(id)
         }
     }
 

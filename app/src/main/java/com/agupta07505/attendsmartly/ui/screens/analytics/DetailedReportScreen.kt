@@ -339,6 +339,7 @@ private fun ReportCountChip(text: String, color: Color) {
 private fun DetailedReportDateRow(row: DetailedSessionReportRow) {
     val sess = row.session
     val statusColor = when {
+        row.isHoliday -> MaterialTheme.colorScheme.secondary
         sess.rescheduledToDate != null -> MaterialTheme.colorScheme.tertiary
         row.primaryStatus == AttendanceStatus.PRESENT -> StatusPresent
         row.primaryStatus == AttendanceStatus.ABSENT || row.primaryStatus == AttendanceStatus.BUNKED -> StatusAbsent

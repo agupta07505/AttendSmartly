@@ -32,6 +32,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.agupta07505.attendsmartly.data.local.entity.EventEntity
+import com.agupta07505.attendsmartly.data.local.entity.HolidayEntity
 import com.agupta07505.attendsmartly.domain.model.AttendanceStatus
 import com.agupta07505.attendsmartly.domain.model.ClassScheduleItem
 import com.agupta07505.attendsmartly.location.AutoAttendanceScheduler
@@ -39,6 +40,7 @@ import com.agupta07505.attendsmartly.location.LocationAttendanceManager
 import com.agupta07505.attendsmartly.location.LocationCheckResult
 import com.agupta07505.attendsmartly.notification.NotificationHelper
 import com.agupta07505.attendsmartly.ui.components.AddEditEventDialog
+import com.agupta07505.attendsmartly.ui.components.AddEditHolidayDialog
 import com.agupta07505.attendsmartly.ui.components.AddExtraClassDialog
 import com.agupta07505.attendsmartly.ui.components.AttendanceProgressCard
 import com.agupta07505.attendsmartly.ui.components.ClassCard
@@ -68,6 +70,7 @@ fun HomeScreen(
     val overallSummary by viewModel.overallSummary.collectAsState()
     val allActiveSubjects by viewModel.allActiveSubjects.collectAsState()
     val selectedDateEvents by viewModel.selectedDateEvents.collectAsState()
+    val selectedDateHoliday by viewModel.selectedDateHoliday.collectAsState()
 
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
@@ -81,6 +84,9 @@ fun HomeScreen(
     var eventDialogDefaultEnd by remember { mutableStateOf("17:00") }
     var showEventDialog by remember { mutableStateOf(false) }
     var eventToDelete by remember { mutableStateOf<EventEntity?>(null) }
+    var showHolidayDialog by remember { mutableStateOf(false) }
+    var holidayDialogInitialHoliday by remember { mutableStateOf<HolidayEntity?>(null) }
+    var holidayToDelete by remember { mutableStateOf<HolidayEntity?>(null) }
     var showFabMenu by remember { mutableStateOf(false) }
     var showDatePickerDialog by remember { mutableStateOf(false) }
 
@@ -201,6 +207,18 @@ fun HomeScreen(
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                         horizontalAlignment = Alignment.End
                     ) {
+                        ExtendedFloatingActionButton(
+                            onClick = {
+                                showFabMenu = false
+                                holidayDialogInitialHoliday = selectedDateHoliday
+                                showHolidayDialog = true
+                            },
+                            containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                            icon = { Icon(Icons.Default.BeachAccess, null) },
+                            text = { Text(if (selectedDateHoliday == null) "Add Holiday" else "Edit Holiday") },
+                            modifier = Modifier.testTag("home_fab_add_holiday")
+                        )
                         ExtendedFloatingActionButton(
                             onClick = {
                                 showFabMenu = false
@@ -428,6 +446,104 @@ fun HomeScreen(
                                     fontWeight = FontWeight.SemiBold,
                                     color = MaterialTheme.colorScheme.onPrimaryContainer
                                 )
+                            }
+                        }
+                    }
+                }
+
+                // Holiday Banner for Selected Date (inclusive start/end range)
+                selectedDateHoliday?.let { hol ->
+                    item {
+                        val effectiveEnd = hol.effectiveEndDate()
+                        val rangeLabel = if (hol.date == effectiveEnd) {
+                            DateUtils.formatDateToHuman(hol.date)
+                        } else {
+                            "${DateUtils.formatDateToHuman(hol.date)} – ${DateUtils.formatDateToHuman(effectiveEnd)}"
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.4f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("home_holiday_banner")
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = MaterialTheme.colorScheme.secondary.copy(alpha = 0.18f)
+                                ) {
+                                    Icon(
+                                        Icons.Default.BeachAccess,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.secondary,
+                                        modifier = Modifier
+                                            .padding(8.dp)
+                                            .size(20.dp)
+                                    )
+                                }
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Text(
+                                        text = "Holiday: ${hol.title}",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Text(
+                                        text = rangeLabel,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.secondary,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    if (hol.notes.isNotBlank()) {
+                                        Text(
+                                            text = hol.notes,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    Text(
+                                        text = "Class notifications & auto check-in paused • Classes not counted as Present/Absent.",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Row {
+                                    IconButton(
+                                        onClick = {
+                                            holidayDialogInitialHoliday = hol
+                                            showHolidayDialog = true
+                                        },
+                                        modifier = Modifier.size(34.dp)
+                                    ) {
+                                        Icon(
+                                            Icons.Default.Edit,
+                                            contentDescription = "Edit Holiday",
+                                            tint = MaterialTheme.colorScheme.secondary,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = { holidayToDelete = hol },
+                                        modifier = Modifier.size(34.dp)
+                                    ) {
+                                        Icon(
+                                            Icons.Default.Delete,
+                                            contentDescription = "Delete Holiday",
+                                            tint = MaterialTheme.colorScheme.error,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -663,7 +779,13 @@ fun HomeScreen(
                                 }
                             },
                             onMoreOptions = {
-                                activeSheetItem = item
+                                if (selectedDateHoliday != null) {
+                                    scope.launch {
+                                        snackbarHostState.showSnackbar("Holiday active — remove holiday to mark classes.")
+                                    }
+                                } else {
+                                    activeSheetItem = item
+                                }
                             },
                             onReschedule = {
                                 reschedulingItem = item
@@ -688,7 +810,9 @@ fun HomeScreen(
                             },
                             defaultDwellMinutes = userPreferences.autoAttendanceDwellMinutes,
                             defaultCheckTiming = userPreferences.autoAttendanceCheckTiming,
-                            matchedEvent = item.matchedEvent
+                            matchedEvent = item.matchedEvent,
+                            isHoliday = selectedDateHoliday != null,
+                            holidayTitle = selectedDateHoliday?.title
                         )
                     }
                 }
@@ -906,6 +1030,92 @@ fun HomeScreen(
             },
             dismissButton = {
                 TextButton(onClick = { eventToDelete = null }) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
+
+    // Add / Edit Holiday Range Dialog
+    if (showHolidayDialog) {
+        AddEditHolidayDialog(
+            initialHoliday = holidayDialogInitialHoliday,
+            defaultStartDateIso = selectedDateIso,
+            onConfirm = { holiday ->
+                val isUpdate = holidayDialogInitialHoliday != null
+                viewModel.saveHoliday(holiday) {
+                    val todayIso = DateUtils.todayIso()
+                    if (holiday.coversDate(todayIso)) {
+                        if (selectedDateIso == todayIso) {
+                            todaySchedules.forEach {
+                                NotificationHelper.cancelClassReminder(context, it.timetableEntry.id)
+                            }
+                        }
+                        AutoAttendanceScheduler.scheduleForToday(context)
+                    }
+                    scope.launch {
+                        val verb = if (isUpdate) "Updated" else "Saved"
+                        val effectiveEnd = holiday.effectiveEndDate()
+                        val dateSummary = if (holiday.date == effectiveEnd) {
+                            DateUtils.formatDateToHuman(holiday.date)
+                        } else {
+                            "${DateUtils.formatDateToHuman(holiday.date)} – ${DateUtils.formatDateToHuman(effectiveEnd)}"
+                        }
+                        snackbarHostState.showSnackbar("$verb holiday '${holiday.title}' ($dateSummary)")
+                    }
+                }
+                showHolidayDialog = false
+                holidayDialogInitialHoliday = null
+            },
+            onDismiss = {
+                showHolidayDialog = false
+                holidayDialogInitialHoliday = null
+            }
+        )
+    }
+
+    // Delete Holiday Confirmation Dialog
+    holidayToDelete?.let { hol ->
+        val effectiveEnd = hol.effectiveEndDate()
+        val dateSummary = if (hol.date == effectiveEnd) {
+            DateUtils.formatDateToHuman(hol.date)
+        } else {
+            "${DateUtils.formatDateToHuman(hol.date)} – ${DateUtils.formatDateToHuman(effectiveEnd)}"
+        }
+        AlertDialog(
+            onDismissRequest = { holidayToDelete = null },
+            icon = {
+                Icon(
+                    Icons.Default.DeleteForever,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.error
+                )
+            },
+            title = { Text("Remove Holiday?", fontWeight = FontWeight.Bold) },
+            text = {
+                Text(
+                    "Remove '${hol.title}' ($dateSummary)? Notifications and regular class attendance tracking will resume for these dates."
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        viewModel.deleteHoliday(hol.id)
+                        if (hol.coversDate(DateUtils.todayIso())) {
+                            AutoAttendanceScheduler.scheduleForToday(context)
+                        }
+                        holidayToDelete = null
+                        scope.launch {
+                            snackbarHostState.showSnackbar("Holiday removed")
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+                ) {
+                    Text("Remove")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { holidayToDelete = null }) {
                     Text("Cancel")
                 }
             }

@@ -829,6 +829,65 @@ class ExportImportUtilsTest {
         assertTrue(repo.allUnits.first().isNotEmpty())
     }
 
+    @Test
+    fun testHolidayRangeBackupRestoreAndCsvExclusion() = runBlocking {
+        val repo = createInMemoryRepository()
+        val subId = repo.insertSubject(SubjectEntity(name = "Algorithms", code = "CS301", type = "Lecture"))
+
+        // Sessions across Dec 19..23: Dec 20-22 are inside holiday range
+        suspend fun addSession(dateIso: String, status: AttendanceStatus) {
+            val sessId = repo.createOrUpdateSessionWithUnits(
+                AttendanceSessionEntity(
+                    subjectId = subId,
+                    timetableEntryId = null,
+                    sessionDate = dateIso,
+                    startTime = "09:00",
+                    endTime = "10:00",
+                    expectedUnitCount = 1
+                ),
+                listOf(AttendanceUnitEntity(sessionId = 0, unitIndex = 0, status = status.name))
+            )
+            assertTrue(sessId > 0)
+        }
+
+        addSession("2026-12-19", AttendanceStatus.PRESENT)
+        addSession("2026-12-20", AttendanceStatus.ABSENT)  // start holiday date
+        addSession("2026-12-21", AttendanceStatus.ABSENT)  // middle holiday date
+        addSession("2026-12-22", AttendanceStatus.PRESENT) // end holiday date
+        addSession("2026-12-23", AttendanceStatus.ABSENT)
+
+        repo.saveHoliday(
+            HolidayEntity(
+                date = "2026-12-20",
+                endDate = "2026-12-22",
+                title = "Winter Break",
+                notes = "Campus closed"
+            )
+        )
+
+        val summaryCsv = ExportImportUtils.exportToCsv(repo)
+        // Only Dec 19 (Present) & Dec 23 (Absent) should count: Conducted=2, Present=1, Absent=1, 50.0%
+        assertTrue(summaryCsv.contains("Algorithms,CS301,Lecture,2,1,1,0,0,50.00%,"))
+
+        val detailedCsv = ExportImportUtils.exportDetailedReportToCsv(repo, subjectId = subId)
+        assertTrue(detailedCsv.contains("Holiday (Winter Break)"))
+        assertTrue(detailedCsv.contains("Total Present: 1 | Total Absent: 1 | Conducted Units: 2"))
+
+        // JSON export + double restore should preserve endDate without duplicating holidays
+        val json = ExportImportUtils.exportToJson(repo)
+        val restoredRepo = createInMemoryRepository()
+        val (ok1, _) = ExportImportUtils.restoreFromJson(json, restoredRepo)
+        assertTrue(ok1)
+        val (ok2, _) = ExportImportUtils.restoreFromJson(json, restoredRepo)
+        assertTrue(ok2)
+
+        val restoredHolidays = restoredRepo.allHolidays.first()
+        assertEquals(1, restoredHolidays.size)
+        assertEquals("2026-12-20", restoredHolidays.first().date)
+        assertEquals("2026-12-22", restoredHolidays.first().effectiveEndDate())
+        assertTrue(restoredHolidays.first().coversDate("2026-12-21"))
+    }
+
     private fun createInMemoryRepository(): AttendSmartlyRepository {
         val subjects = MutableStateFlow<List<SubjectEntity>>(emptyList())
         val entriesFlow = MutableStateFlow<List<TimetableEntryEntity>>(emptyList())
@@ -972,12 +1031,16 @@ class ExportImportUtilsTest {
 
         val holidayDao = object : HolidayDao {
             override fun getAllHolidays(): Flow<List<HolidayEntity>> = holidays
-            override suspend fun getHolidayByDate(date: String): HolidayEntity? = holidays.value.firstOrNull { it.date == date }
+            override suspend fun getHolidayByDate(date: String): HolidayEntity? = holidays.value.firstOrNull { it.coversDate(date) }
+            override suspend fun getHolidayById(id: Long): HolidayEntity? = holidays.value.firstOrNull { it.id == id }
             override suspend fun insertHoliday(holiday: HolidayEntity): Long {
                 val id = if (holiday.id > 0) holiday.id else nextHolidayId++
                 val copy = holiday.copy(id = id)
                 holidays.value = holidays.value.filterNot { it.id == id } + copy
                 return id
+            }
+            override suspend fun updateHoliday(holiday: HolidayEntity) {
+                holidays.value = holidays.value.map { if (it.id == holiday.id) holiday else it }
             }
             override suspend fun deleteHoliday(holiday: HolidayEntity) = deleteHolidayById(holiday.id)
             override suspend fun deleteHolidayById(id: Long) {

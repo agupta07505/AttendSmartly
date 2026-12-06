@@ -14,7 +14,23 @@ import androidx.room.PrimaryKey
 data class HolidayEntity(
     @PrimaryKey(autoGenerate = true)
     val id: Long = 0,
-    val date: String, // YYYY-MM-DD
+    val date: String,          // YYYY-MM-DD (inclusive start date)
     val title: String,
-    val notes: String = ""
-)
+    val notes: String = "",
+    val endDate: String = ""   // YYYY-MM-DD (inclusive end date; blank or <= date means single day)
+) {
+    /** Returns the normalized inclusive end date (equals [date] for single-day holidays). */
+    fun effectiveEndDate(): String {
+        val safeStart = (date as String?)?.trim().orEmpty()
+        val safeEnd = (endDate as String?)?.trim().orEmpty()
+        return if (safeEnd.isBlank() || safeEnd <= safeStart) safeStart else safeEnd
+    }
+
+    /** Returns true if [targetDateIso] falls on or between start [date] and [endDate] (inclusive). */
+    fun coversDate(targetDateIso: String): Boolean {
+        val safeStart = (date as String?)?.trim().orEmpty()
+        if (safeStart.isBlank()) return false
+        val safeEnd = effectiveEndDate()
+        return targetDateIso >= safeStart && targetDateIso <= safeEnd
+    }
+}

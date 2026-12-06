@@ -418,16 +418,20 @@ object ExportImportUtils {
 
     fun sanitizeHoliday(holiday: HolidayEntity): HolidayEntity {
         val rawDate = (holiday.date as String?)
+        val rawEndDate = (holiday.endDate as String?)
         val rawTitle = (holiday.title as String?)
         val rawNotes = (holiday.notes as String?)
         val date = DateUtils.normalizeDateIso(rawDate, DateUtils.todayIso())
+        val normalizedEnd = DateUtils.normalizeDateIsoOrBlank(rawEndDate)
+        val endDate = if (normalizedEnd.isBlank() || normalizedEnd <= date) "" else normalizedEnd
         val title = if (!rawTitle.isNullOrBlank()) rawTitle.trim() else "Holiday"
         val notes = rawNotes?.trim() ?: ""
         return holiday.copy(
             id = 0,
             date = date,
             title = title,
-            notes = notes
+            notes = notes,
+            endDate = endDate
         )
     }
 
@@ -1020,13 +1024,13 @@ object ExportImportUtils {
                 // 4. Insert deduplicated holidays
                 val existingHolidays = repository.allHolidays.first()
                 val existingHolidayKeys = existingHolidays.map {
-                    it.date to it.title.trim().lowercase(Locale.US)
+                    Triple(it.date, it.effectiveEndDate(), it.title.trim().lowercase(Locale.US))
                 }.toMutableSet()
 
                 var importedHolidayCount = 0
                 for (rawHoliday in holidays) {
                     val holiday = sanitizeHoliday(rawHoliday)
-                    val key = holiday.date to holiday.title.trim().lowercase(Locale.US)
+                    val key = Triple(holiday.date, holiday.effectiveEndDate(), holiday.title.trim().lowercase(Locale.US))
                     if (existingHolidayKeys.add(key)) {
                         repository.insertHoliday(holiday)
                         importedHolidayCount++
@@ -1107,7 +1111,11 @@ object ExportImportUtils {
 
     suspend fun exportToCsv(repository: AttendSmartlyRepository): String = withContext(Dispatchers.IO) {
         val subjects = repository.allSubjects.first()
-        val allSessions = repository.allSessions.first()
+        val holidays = repository.allHolidays.first()
+        val allSessions = SubjectReportHelper.filterActiveNonHolidaySessions(
+            sessions = repository.allSessions.first(),
+            holidays = holidays
+        )
         val allUnits = repository.allUnits.first()
 
         val sb = StringBuilder()
@@ -1171,12 +1179,14 @@ object ExportImportUtils {
         val sessions = repository.allSessions.first()
         val units = repository.allUnits.first()
         val events = repository.allEvents.first()
+        val holidays = repository.allHolidays.first()
 
         val reports = SubjectReportHelper.buildSubjectReports(
             subjects = subjects,
             sessions = sessions,
             units = units,
             events = events,
+            holidays = holidays,
             trackBySemester = trackBySemester,
             semesterStartDate = semesterStartDate,
             semesterEndDate = semesterEndDate,
@@ -1258,6 +1268,7 @@ object ExportImportUtils {
                     }.joinToString(" | ")
 
                     val eventAndNotes = buildList {
+                        row.holidayTitle?.let { add("Holiday: $it (Not counted)") }
                         row.matchedEvent?.let { ev ->
                             val details = listOfNotNull(
                                 "Event: ${ev.title}",

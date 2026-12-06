@@ -21,6 +21,7 @@ import com.agupta07505.attendsmartly.data.repository.AttendSmartlyRepository
 import com.agupta07505.attendsmartly.domain.calculator.AttendanceCalculator
 import com.agupta07505.attendsmartly.domain.calculator.AttendanceSummary
 import com.agupta07505.attendsmartly.domain.calculator.EventOverlapHelper
+import com.agupta07505.attendsmartly.domain.calculator.SubjectReportHelper
 import com.agupta07505.attendsmartly.domain.model.AttendanceStatus
 import com.agupta07505.attendsmartly.domain.model.ClassScheduleItem
 import com.agupta07505.attendsmartly.util.DateUtils
@@ -46,6 +47,13 @@ class HomeViewModel(
     val selectedDateEvents: StateFlow<List<EventEntity>> = _selectedDateIso
         .flatMapLatest { dateIso -> repository.getEventsForDate(dateIso) }
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    val selectedDateHoliday: StateFlow<HolidayEntity?> = combine(
+        _selectedDateIso,
+        repository.allHolidays
+    ) { dateIso, holidays ->
+        holidays.find { it.coversDate(dateIso) }
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
     // Last action for Undo
     private var lastSessionIdForUndo: Long? = null
@@ -95,7 +103,7 @@ class HomeViewModel(
         events: List<EventEntity>
     ): List<ClassScheduleItem> {
         val dayOfWeek = DateUtils.getDayOfWeekInt(dateIso)
-        val holiday = holidays.find { it.date == dateIso }
+        val holiday = holidays.find { it.coversDate(dateIso) }
         val isHoliday = holiday != null
 
         // 1. Regular timetable items
@@ -188,19 +196,18 @@ class HomeViewModel(
     val overallSummary: StateFlow<AttendanceSummary> = combine(
         repository.allUnits,
         repository.allSessions,
+        repository.allHolidays,
         userPreferences
-    ) { units, sessions, prefs ->
-        val validUnits = if (prefs.trackBySemester && (prefs.semesterStartDate.isNotBlank() || prefs.semesterEndDate.isNotBlank())) {
-            val sessionDateMap = sessions.associate { it.id to it.sessionDate }
-            units.filter { unit ->
-                val sDate = sessionDateMap[unit.sessionId] ?: ""
-                val afterStart = prefs.semesterStartDate.isBlank() || sDate >= prefs.semesterStartDate
-                val beforeEnd = prefs.semesterEndDate.isBlank() || sDate <= prefs.semesterEndDate
-                afterStart && beforeEnd
-            }
-        } else {
-            units
-        }
+    ) { units, sessions, holidays, prefs ->
+        val validSessions = SubjectReportHelper.filterActiveNonHolidaySessions(
+            sessions = sessions,
+            holidays = holidays,
+            trackBySemester = prefs.trackBySemester,
+            semesterStartDate = prefs.semesterStartDate,
+            semesterEndDate = prefs.semesterEndDate
+        )
+        val validSessionIds = validSessions.map { it.id }.toSet()
+        val validUnits = units.filter { validSessionIds.contains(it.sessionId) }
         val statuses = validUnits.mapNotNull {
             try { AttendanceStatus.valueOf(it.status) } catch (e: Exception) { null }
         }
@@ -407,6 +414,19 @@ class HomeViewModel(
     fun deleteEvent(eventId: Long) {
         viewModelScope.launch {
             repository.deleteEvent(eventId)
+        }
+    }
+
+    fun saveHoliday(holiday: HolidayEntity, onComplete: () -> Unit = {}) {
+        viewModelScope.launch {
+            repository.saveHoliday(holiday)
+            onComplete()
+        }
+    }
+
+    fun deleteHoliday(holidayId: Long) {
+        viewModelScope.launch {
+            repository.deleteHoliday(holidayId)
         }
     }
 }

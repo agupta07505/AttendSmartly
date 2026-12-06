@@ -56,6 +56,8 @@ fun ClassCard(
     defaultDwellMinutes: Int = 5,
     defaultCheckTiming: String = "FULL_CLASS",
     matchedEvent: EventEntity? = null,
+    isHoliday: Boolean = false,
+    holidayTitle: String? = null,
     modifier: Modifier = Modifier
 ) {
     val subjectColor = Color(subject.colorValue.toInt())
@@ -88,7 +90,11 @@ fun ClassCard(
             .testTag("class_card_${timetableEntry.id}"),
         shape = RoundedCornerShape(24.dp),
         colors = CardDefaults.cardColors(
-            containerColor = if (isRescheduledAway) MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f) else MaterialTheme.colorScheme.surface
+            containerColor = if (isRescheduledAway || isHoliday) {
+                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)
+            } else {
+                MaterialTheme.colorScheme.surface
+            }
         ),
         border = BorderStroke(
             1.dp,
@@ -264,7 +270,7 @@ fun ClassCard(
                 }
 
                 // Reschedule and Log Event Quick Action Buttons
-                if (!isRescheduledAway) {
+                if (!isRescheduledAway && !isHoliday) {
                     IconButton(
                         onClick = onReschedule,
                         modifier = Modifier
@@ -344,6 +350,45 @@ fun ClassCard(
                             Icon(Icons.AutoMirrored.Filled.Undo, contentDescription = null, modifier = Modifier.size(14.dp))
                             Spacer(modifier = Modifier.width(4.dp))
                             Text("Revert", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            } else if (isHoliday) {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f)
+                    ),
+                    shape = RoundedCornerShape(14.dp)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.BeachAccess,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.secondary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text(
+                                text = "Holiday: ${holidayTitle?.takeIf { it.isNotBlank() } ?: "Day Off"}",
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 13.sp,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "$formattedStartTime - $formattedEndTime • Excluded (not counted as Present or Absent)",
+                                fontSize = 11.5.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
                     }
                 }

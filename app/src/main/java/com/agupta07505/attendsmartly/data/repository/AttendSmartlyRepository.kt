@@ -547,6 +547,24 @@ class AttendSmartlyRepository(
     suspend fun insertHoliday(holiday: HolidayEntity): Long = holidayDao.insertHoliday(holiday)
     suspend fun deleteHoliday(id: Long) = holidayDao.deleteHolidayById(id)
 
+    suspend fun saveHoliday(holiday: HolidayEntity): Long {
+        val normalizedStart = DateUtils.normalizeDateIso(holiday.date, DateUtils.todayIso())
+        val rawEnd = DateUtils.normalizeDateIsoOrBlank(holiday.endDate)
+        val normalizedEnd = if (rawEnd.isBlank() || rawEnd <= normalizedStart) "" else rawEnd
+        val clean = holiday.copy(
+            date = normalizedStart,
+            endDate = normalizedEnd,
+            title = holiday.title.trim().ifBlank { "Holiday" },
+            notes = holiday.notes.trim()
+        )
+        return if (clean.id > 0) {
+            holidayDao.updateHoliday(clean)
+            clean.id
+        } else {
+            holidayDao.insertHoliday(clean.copy(id = 0))
+        }
+    }
+
     /**
      * Returns true ONLY when the class for [timetableEntryId] on [dateIso] is active, not a holiday,
      * not rescheduled away, not covered by an event, and has no units already marked
@@ -891,7 +909,7 @@ class AttendSmartlyRepository(
         while (remainingToMark > 0 && daysChecked < maxDays) {
             val dateStr = currentDate.format(DateUtils.isoDateFormatter)
 
-            val isHoliday = holidays.any { it.date == dateStr }
+            val isHoliday = holidays.any { it.coversDate(dateStr) }
             if (!isHoliday) {
                 val dayOfWeek = currentDate.dayOfWeek.value // 1=Mon, 7=Sun
                 val dayEntries = allEntries.filter { it.dayOfWeek == dayOfWeek }

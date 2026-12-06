@@ -35,7 +35,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         HolidayEntity::class,
         EventEntity::class
     ],
-    version = 4,
+    version = 5,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -153,6 +153,33 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                addColumnIfNotExists(db, "holidays", "endDate", "TEXT NOT NULL DEFAULT ''")
+            }
+        }
+
+        val MIGRATION_3_5 = object : Migration(3, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                MIGRATION_3_4.migrate(db)
+                MIGRATION_4_5.migrate(db)
+            }
+        }
+
+        val MIGRATION_2_5 = object : Migration(2, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                MIGRATION_2_4.migrate(db)
+                MIGRATION_4_5.migrate(db)
+            }
+        }
+
+        val MIGRATION_1_5 = object : Migration(1, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                MIGRATION_1_4.migrate(db)
+                MIGRATION_4_5.migrate(db)
+            }
+        }
+
         fun getInstance(context: Context): AppDatabase {
             return INSTANCE ?: synchronized(this) {
                 val instance = Room.databaseBuilder(
@@ -166,7 +193,11 @@ abstract class AppDatabase : RoomDatabase() {
                         MIGRATION_1_3,
                         MIGRATION_3_4,
                         MIGRATION_2_4,
-                        MIGRATION_1_4
+                        MIGRATION_1_4,
+                        MIGRATION_4_5,
+                        MIGRATION_3_5,
+                        MIGRATION_2_5,
+                        MIGRATION_1_5
                     )
                     .fallbackToDestructiveMigration(dropAllTables = true)
                     .fallbackToDestructiveMigrationOnDowngrade(dropAllTables = true)

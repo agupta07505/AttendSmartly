@@ -10,6 +10,7 @@ package com.agupta07505.attendsmartly.domain.calculator
 import com.agupta07505.attendsmartly.data.local.entity.AttendanceSessionEntity
 import com.agupta07505.attendsmartly.data.local.entity.AttendanceUnitEntity
 import com.agupta07505.attendsmartly.data.local.entity.EventEntity
+import com.agupta07505.attendsmartly.data.local.entity.HolidayEntity
 import com.agupta07505.attendsmartly.data.local.entity.SubjectEntity
 import com.agupta07505.attendsmartly.domain.model.AttendanceStatus
 
@@ -25,8 +26,11 @@ data class DetailedSessionReportRow(
     val unmarkedUnits: Int,
     val statusLabel: String,
     val primaryStatus: AttendanceStatus,
-    val matchedEvent: EventEntity?
-)
+    val matchedEvent: EventEntity?,
+    val holidayTitle: String? = null
+) {
+    val isHoliday: Boolean get() = holidayTitle != null
+}
 
 data class SubjectDetailedReport(
     val subject: SubjectEntity,
@@ -53,16 +57,59 @@ object SubjectReportHelper {
         }
     }
 
+    fun filterActiveNonHolidaySessions(
+        sessions: List<AttendanceSessionEntity>,
+        holidays: List<HolidayEntity>,
+        trackBySemester: Boolean = false,
+        semesterStartDate: String = "",
+        semesterEndDate: String = ""
+    ): List<AttendanceSessionEntity> {
+        return sessions.filter { session ->
+            val inSemester = if (trackBySemester && (semesterStartDate.isNotBlank() || semesterEndDate.isNotBlank())) {
+                val afterStart = semesterStartDate.isBlank() || session.sessionDate >= semesterStartDate
+                val beforeEnd = semesterEndDate.isBlank() || session.sessionDate <= semesterEndDate
+                afterStart && beforeEnd
+            } else {
+                true
+            }
+            inSemester && holidays.none { it.coversDate(session.sessionDate) }
+        }
+    }
+
     fun buildSessionRow(
         session: AttendanceSessionEntity,
         sessionUnits: List<AttendanceUnitEntity>,
-        eventsOnDate: List<EventEntity>
+        eventsOnDate: List<EventEntity>,
+        holidayTitle: String? = null
     ): DetailedSessionReportRow {
         val sortedUnits = sessionUnits.sortedBy { it.unitIndex }
         val statuses = if (sortedUnits.isNotEmpty()) {
             sortedUnits.map { parseStatusSafe(it.status) }
         } else {
             List(session.expectedUnitCount.coerceAtLeast(1)) { AttendanceStatus.UNMARKED }
+        }
+
+        if (holidayTitle != null) {
+            val matchedEvent = EventOverlapHelper.findOverlappingEvent(
+                classStart = session.startTime,
+                classEnd = session.endTime,
+                eventsOnDate = eventsOnDate
+            )
+            return DetailedSessionReportRow(
+                session = session,
+                units = sortedUnits,
+                unitStatuses = statuses,
+                presentUnits = 0,
+                absentUnits = 0,
+                bunkedUnits = 0,
+                cancelledUnits = statuses.size,
+                eventAttendedUnits = 0,
+                unmarkedUnits = 0,
+                statusLabel = "Holiday ($holidayTitle)",
+                primaryStatus = AttendanceStatus.CANCELLED,
+                matchedEvent = matchedEvent,
+                holidayTitle = holidayTitle
+            )
         }
 
         val present = statuses.count { it == AttendanceStatus.PRESENT }
@@ -136,6 +183,7 @@ object SubjectReportHelper {
         sessions: List<AttendanceSessionEntity>,
         units: List<AttendanceUnitEntity>,
         events: List<EventEntity>,
+        holidays: List<HolidayEntity> = emptyList(),
         trackBySemester: Boolean = false,
         semesterStartDate: String = "",
         semesterEndDate: String = "",
@@ -179,14 +227,17 @@ object SubjectReportHelper {
             }
 
             val rows = sortedSessions.map { session ->
+                val holidayTitle = holidays.firstOrNull { it.coversDate(session.sessionDate) }?.title
                 buildSessionRow(
                     session = session,
                     sessionUnits = unitsBySessionId[session.id].orEmpty(),
-                    eventsOnDate = eventsByDate[session.sessionDate].orEmpty()
+                    eventsOnDate = eventsByDate[session.sessionDate].orEmpty(),
+                    holidayTitle = holidayTitle
                 )
             }
 
-            val allStatuses = rows.flatMap { it.unitStatuses }
+            // Holiday-covered dates must NOT count as Present or Absent
+            val allStatuses = rows.filter { !it.isHoliday }.flatMap { it.unitStatuses }
             val summary = AttendanceCalculator.calculate(allStatuses, subject.targetPercentage)
 
             SubjectDetailedReport(
@@ -194,9 +245,9 @@ object SubjectReportHelper {
                 summary = summary,
                 rows = rows,
                 totalSessions = rows.size,
-                presentSessionsCount = rows.count { it.presentUnits > 0 },
-                absentSessionsCount = rows.count { it.absentUnits > 0 || it.bunkedUnits > 0 },
-                eventSessionsCount = rows.count { it.eventAttendedUnits > 0 },
+                presentSessionsCount = rows.count { !it.isHoliday && it.presentUnits > 0 },
+                absentSessionsCount = rows.count { !it.isHoliday && (it.absentUnits > 0 || it.bunkedUnits > 0) },
+                eventSessionsCount = rows.count { !it.isHoliday && it.eventAttendedUnits > 0 },
                 cancelledSessionsCount = rows.count { it.cancelledUnits > 0 }
             )
         }

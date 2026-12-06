@@ -53,18 +53,16 @@ class AnalyticsViewModel(
         repository.activeSubjects,
         repository.allSessions,
         repository.allUnits,
-        repository.allEvents,
+        combine(repository.allEvents, repository.allHolidays) { events, holidays -> events to holidays },
         userPreferences
-    ) { subjects, sessions, units, events, prefs ->
-        val validSessions = if (prefs.trackBySemester && (prefs.semesterStartDate.isNotBlank() || prefs.semesterEndDate.isNotBlank())) {
-            sessions.filter { session ->
-                val afterStart = prefs.semesterStartDate.isBlank() || session.sessionDate >= prefs.semesterStartDate
-                val beforeEnd = prefs.semesterEndDate.isBlank() || session.sessionDate <= prefs.semesterEndDate
-                afterStart && beforeEnd
-            }
-        } else {
-            sessions
-        }
+    ) { subjects, sessions, units, (events, holidays), prefs ->
+        val validSessions = SubjectReportHelper.filterActiveNonHolidaySessions(
+            sessions = sessions,
+            holidays = holidays,
+            trackBySemester = prefs.trackBySemester,
+            semesterStartDate = prefs.semesterStartDate,
+            semesterEndDate = prefs.semesterEndDate
+        )
 
         val validSessionIds = validSessions.map { it.id }.toSet()
         val validUnits = units.filter { validSessionIds.contains(it.sessionId) }
@@ -99,6 +97,7 @@ class AnalyticsViewModel(
             sessions = sessions,
             units = units,
             events = events,
+            holidays = holidays,
             trackBySemester = prefs.trackBySemester,
             semesterStartDate = prefs.semesterStartDate,
             semesterEndDate = prefs.semesterEndDate,

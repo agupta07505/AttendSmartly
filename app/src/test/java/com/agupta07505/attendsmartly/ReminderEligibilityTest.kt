@@ -130,6 +130,38 @@ class ReminderEligibilityTest {
         assertFalse(repo.isClassUnmarkedForReminder(entryId, mondayIso))
     }
 
+    @Test
+    fun testHolidayRangeSuppressesReminderOnStartMiddleAndEndDates() = runBlocking {
+        val repo = createInMemoryRepository()
+        val subId = repo.insertSubject(SubjectEntity(name = "Software Engineering"))
+        val entryId = repo.insertTimetableEntry(
+            TimetableEntryEntity(
+                subjectId = subId,
+                dayOfWeek = 1,
+                startTime = "10:00",
+                endTime = "11:00",
+                attendanceUnitCount = 1
+            )
+        )
+
+        val holidayId = repo.saveHoliday(
+            HolidayEntity(
+                date = "2026-12-20",
+                endDate = "2026-12-22",
+                title = "Winter Break"
+            )
+        )
+
+        assertTrue(repo.isClassUnmarkedForReminder(entryId, "2026-12-19"))
+        assertFalse(repo.isClassUnmarkedForReminder(entryId, "2026-12-20")) // start inclusive
+        assertFalse(repo.isClassUnmarkedForReminder(entryId, "2026-12-21")) // middle date
+        assertFalse(repo.isClassUnmarkedForReminder(entryId, "2026-12-22")) // end inclusive
+        assertTrue(repo.isClassUnmarkedForReminder(entryId, "2026-12-23"))
+
+        repo.deleteHoliday(holidayId)
+        assertTrue(repo.isClassUnmarkedForReminder(entryId, "2026-12-21"))
+    }
+
     private fun createInMemoryRepository(): AttendSmartlyRepository {
         val subjects = MutableStateFlow<List<SubjectEntity>>(emptyList())
         val entriesFlow = MutableStateFlow<List<TimetableEntryEntity>>(emptyList())
@@ -246,12 +278,14 @@ class ReminderEligibilityTest {
 
         val holidayDao = object : HolidayDao {
             override fun getAllHolidays(): Flow<List<HolidayEntity>> = holidays
-            override suspend fun getHolidayByDate(date: String): HolidayEntity? = holidays.value.firstOrNull { it.date == date }
+            override suspend fun getHolidayByDate(date: String): HolidayEntity? = holidays.value.firstOrNull { it.coversDate(date) }
+            override suspend fun getHolidayById(id: Long): HolidayEntity? = holidays.value.firstOrNull { it.id == id }
             override suspend fun insertHoliday(holiday: HolidayEntity): Long {
                 val id = if (holiday.id > 0) holiday.id else nextHolidayId++
                 holidays.value = holidays.value.filterNot { it.id == id } + holiday.copy(id = id)
                 return id
             }
+            override suspend fun updateHoliday(holiday: HolidayEntity) { holidays.value = holidays.value.map { if (it.id == holiday.id) holiday else it } }
             override suspend fun deleteHoliday(holiday: HolidayEntity) = deleteHolidayById(holiday.id)
             override suspend fun deleteHolidayById(id: Long) { holidays.value = holidays.value.filterNot { it.id == id } }
         }

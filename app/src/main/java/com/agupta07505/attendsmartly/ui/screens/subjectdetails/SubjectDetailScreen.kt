@@ -336,12 +336,13 @@ fun SubjectDetailScreen(
                         val sess = row.session
                         val units = row.units
                         val sessionWithUnits = SessionWithUnits(session = sess, units = units)
-                        val rowStatusColor = when (row.primaryStatus) {
-                            AttendanceStatus.PRESENT -> StatusPresent
-                            AttendanceStatus.ABSENT, AttendanceStatus.BUNKED -> StatusAbsent
-                            AttendanceStatus.CANCELLED -> StatusCancelled
-                            AttendanceStatus.EVENT_ATTENDED -> StatusEventAttended
-                            AttendanceStatus.UNMARKED -> StatusUnmarked
+                        val rowStatusColor = when {
+                            row.isHoliday -> MaterialTheme.colorScheme.secondary
+                            row.primaryStatus == AttendanceStatus.PRESENT -> StatusPresent
+                            row.primaryStatus == AttendanceStatus.ABSENT || row.primaryStatus == AttendanceStatus.BUNKED -> StatusAbsent
+                            row.primaryStatus == AttendanceStatus.CANCELLED -> StatusCancelled
+                            row.primaryStatus == AttendanceStatus.EVENT_ATTENDED -> StatusEventAttended
+                            else -> StatusUnmarked
                         }
 
                         Card(

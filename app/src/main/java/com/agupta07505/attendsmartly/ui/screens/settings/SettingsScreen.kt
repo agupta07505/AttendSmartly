@@ -65,6 +65,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.agupta07505.attendsmartly.data.local.entity.HolidayEntity
+import com.agupta07505.attendsmartly.ui.components.AddEditHolidayDialog
 import com.agupta07505.attendsmartly.ui.components.ClassroomRadiusSelector
 import com.agupta07505.attendsmartly.ui.theme.PresetThemeColors
 import com.agupta07505.attendsmartly.ui.theme.parseColorHex
@@ -139,6 +141,10 @@ fun SettingsScreen(
     var showClearDataConfirm by remember { mutableStateOf(false) }
     var showCustomColorDialog by remember { mutableStateOf(false) }
     var activeDatePickerTarget by remember { mutableStateOf<String?>(null) } // "START" or "END"
+    val holidays by viewModel.allHolidays.collectAsState()
+    var showHolidayDialog by remember { mutableStateOf(false) }
+    var holidayDialogInitialHoliday by remember { mutableStateOf<HolidayEntity?>(null) }
+    var holidayToDelete by remember { mutableStateOf<HolidayEntity?>(null) }
 
     val isCheckingUpdate by viewModel.isCheckingUpdate.collectAsState()
     val isBackupBusy by viewModel.isBackupBusy.collectAsState()
@@ -722,6 +728,192 @@ fun SettingsScreen(
                                                             fontWeight = FontWeight.Medium,
                                                             modifier = Modifier.weight(1f, fill = false)
                                                         )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                // Holidays & Breaks Card
+                                Card(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = RoundedCornerShape(20.dp)
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(18.dp),
+                                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.weight(1f),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                            ) {
+                                                Surface(
+                                                    shape = RoundedCornerShape(10.dp),
+                                                    color = MaterialTheme.colorScheme.secondaryContainer,
+                                                    modifier = Modifier.size(38.dp)
+                                                ) {
+                                                    Box(contentAlignment = Alignment.Center) {
+                                                        Icon(
+                                                            Icons.Default.BeachAccess,
+                                                            contentDescription = null,
+                                                            tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                                            modifier = Modifier.size(20.dp)
+                                                        )
+                                                    }
+                                                }
+                                                Column(modifier = Modifier.weight(1f, fill = false)) {
+                                                    Text(
+                                                        "Holidays & Breaks",
+                                                        style = MaterialTheme.typography.titleMedium,
+                                                        fontWeight = FontWeight.Bold
+                                                    )
+                                                    Text(
+                                                        "Pause notifications & skip class counting",
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                    )
+                                                }
+                                            }
+                                            FilledTonalButton(
+                                                onClick = {
+                                                    holidayDialogInitialHoliday = null
+                                                    showHolidayDialog = true
+                                                },
+                                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                                modifier = Modifier.testTag("settings_add_holiday_btn")
+                                            ) {
+                                                Icon(
+                                                    Icons.Default.Add,
+                                                    contentDescription = null,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                                Spacer(Modifier.width(4.dp))
+                                                Text("Add", fontWeight = FontWeight.SemiBold)
+                                            }
+                                        }
+
+                                        if (holidays.isEmpty()) {
+                                            Surface(
+                                                shape = RoundedCornerShape(12.dp),
+                                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                                                modifier = Modifier.fillMaxWidth()
+                                            ) {
+                                                Text(
+                                                    text = "No holidays added yet. Add a single day or date range (start & end dates included) to suppress reminders and exclude classes from Present/Absent counts.",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    modifier = Modifier.padding(12.dp)
+                                                )
+                                            }
+                                        } else {
+                                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                holidays.sortedBy { it.date }.forEach { holiday ->
+                                                    val effectiveEnd = holiday.effectiveEndDate()
+                                                    val rangeLabel = if (holiday.date == effectiveEnd) {
+                                                        DateUtils.formatDateToHuman(holiday.date)
+                                                    } else {
+                                                        "${DateUtils.formatDateToHuman(holiday.date)} – ${DateUtils.formatDateToHuman(effectiveEnd)}"
+                                                    }
+                                                    val startLocal = DateUtils.parseDateOrNull(holiday.date)
+                                                    val endLocal = DateUtils.parseDateOrNull(effectiveEnd)
+                                                    val daysCount = if (startLocal != null && endLocal != null && !endLocal.isBefore(startLocal)) {
+                                                        java.time.temporal.ChronoUnit.DAYS.between(startLocal, endLocal) + 1
+                                                    } else 1L
+
+                                                    Surface(
+                                                        shape = RoundedCornerShape(14.dp),
+                                                        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.35f),
+                                                        border = BorderStroke(
+                                                            1.dp,
+                                                            MaterialTheme.colorScheme.secondary.copy(alpha = 0.25f)
+                                                        ),
+                                                        modifier = Modifier.fillMaxWidth()
+                                                    ) {
+                                                        Row(
+                                                            modifier = Modifier
+                                                                .fillMaxWidth()
+                                                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                                                            verticalAlignment = Alignment.CenterVertically,
+                                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                                        ) {
+                                                            Column(
+                                                                modifier = Modifier.weight(1f),
+                                                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                                                            ) {
+                                                                Row(
+                                                                    verticalAlignment = Alignment.CenterVertically,
+                                                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                                ) {
+                                                                    Text(
+                                                                        text = holiday.title,
+                                                                        style = MaterialTheme.typography.titleSmall,
+                                                                        fontWeight = FontWeight.Bold,
+                                                                        maxLines = 1,
+                                                                        overflow = TextOverflow.Ellipsis,
+                                                                        modifier = Modifier.weight(1f, fill = false)
+                                                                    )
+                                                                    Surface(
+                                                                        shape = RoundedCornerShape(6.dp),
+                                                                        color = MaterialTheme.colorScheme.secondary.copy(alpha = 0.16f)
+                                                                    ) {
+                                                                        Text(
+                                                                            text = "${daysCount}d",
+                                                                            fontSize = 10.sp,
+                                                                            fontWeight = FontWeight.Bold,
+                                                                            color = MaterialTheme.colorScheme.secondary,
+                                                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                                        )
+                                                                    }
+                                                                }
+                                                                Text(
+                                                                    text = rangeLabel,
+                                                                    style = MaterialTheme.typography.bodySmall,
+                                                                    color = MaterialTheme.colorScheme.secondary,
+                                                                    fontWeight = FontWeight.Medium
+                                                                )
+                                                                if (holiday.notes.isNotBlank()) {
+                                                                    Text(
+                                                                        text = holiday.notes,
+                                                                        style = MaterialTheme.typography.labelSmall,
+                                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                                        maxLines = 2,
+                                                                        overflow = TextOverflow.Ellipsis
+                                                                    )
+                                                                }
+                                                            }
+                                                            IconButton(
+                                                                onClick = {
+                                                                    holidayDialogInitialHoliday = holiday
+                                                                    showHolidayDialog = true
+                                                                },
+                                                                modifier = Modifier.size(34.dp)
+                                                            ) {
+                                                                Icon(
+                                                                    Icons.Default.Edit,
+                                                                    contentDescription = "Edit Holiday",
+                                                                    tint = MaterialTheme.colorScheme.secondary,
+                                                                    modifier = Modifier.size(18.dp)
+                                                                )
+                                                            }
+                                                            IconButton(
+                                                                onClick = { holidayToDelete = holiday },
+                                                                modifier = Modifier.size(34.dp)
+                                                            ) {
+                                                                Icon(
+                                                                    Icons.Default.Delete,
+                                                                    contentDescription = "Delete Holiday",
+                                                                    tint = MaterialTheme.colorScheme.error,
+                                                                    modifier = Modifier.size(18.dp)
+                                                                )
+                                                            }
+                                                        }
                                                     }
                                                 }
                                             }
@@ -2226,6 +2418,74 @@ fun SettingsScreen(
             },
             dismissButton = {
                 TextButton(onClick = { showCustomColorDialog = false }) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
+
+    if (showHolidayDialog) {
+        AddEditHolidayDialog(
+            initialHoliday = holidayDialogInitialHoliday,
+            onConfirm = { holiday ->
+                val isUpdate = holidayDialogInitialHoliday != null
+                viewModel.saveHoliday(holiday) {
+                    if (holiday.coversDate(DateUtils.todayIso())) {
+                        AutoAttendanceScheduler.scheduleForToday(context)
+                    }
+                    Toast.makeText(
+                        context,
+                        if (isUpdate) "Holiday updated" else "Holiday saved",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+                showHolidayDialog = false
+                holidayDialogInitialHoliday = null
+            },
+            onDismiss = {
+                showHolidayDialog = false
+                holidayDialogInitialHoliday = null
+            }
+        )
+    }
+
+    holidayToDelete?.let { hol ->
+        val effectiveEnd = hol.effectiveEndDate()
+        val dateSummary = if (hol.date == effectiveEnd) {
+            DateUtils.formatDateToHuman(hol.date)
+        } else {
+            "${DateUtils.formatDateToHuman(hol.date)} – ${DateUtils.formatDateToHuman(effectiveEnd)}"
+        }
+        AlertDialog(
+            onDismissRequest = { holidayToDelete = null },
+            icon = {
+                Icon(
+                    Icons.Default.DeleteForever,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.error
+                )
+            },
+            title = { Text("Remove Holiday?", fontWeight = FontWeight.Bold) },
+            text = {
+                Text("Remove '${hol.title}' ($dateSummary)? Notifications and regular class attendance tracking will resume.")
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        viewModel.deleteHoliday(hol.id)
+                        if (hol.coversDate(DateUtils.todayIso())) {
+                            AutoAttendanceScheduler.scheduleForToday(context)
+                        }
+                        holidayToDelete = null
+                        Toast.makeText(context, "Holiday removed", Toast.LENGTH_SHORT).show()
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+                ) {
+                    Text("Remove")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { holidayToDelete = null }) {
                     Text("Cancel")
                 }
             }

@@ -16,11 +16,24 @@ interface HolidayDao {
     @Query("SELECT * FROM holidays ORDER BY date ASC")
     fun getAllHolidays(): Flow<List<HolidayEntity>>
 
-    @Query("SELECT * FROM holidays WHERE date = :date LIMIT 1")
+    @Query(
+        """
+        SELECT * FROM holidays
+        WHERE date = :date
+           OR (endDate IS NOT NULL AND trim(endDate) != '' AND date <= :date AND endDate >= :date)
+        LIMIT 1
+        """
+    )
     suspend fun getHolidayByDate(date: String): HolidayEntity?
+
+    @Query("SELECT * FROM holidays WHERE id = :id")
+    suspend fun getHolidayById(id: Long): HolidayEntity?
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertHoliday(holiday: HolidayEntity): Long
+
+    @Update
+    suspend fun updateHoliday(holiday: HolidayEntity)
 
     @Delete
     suspend fun deleteHoliday(holiday: HolidayEntity)

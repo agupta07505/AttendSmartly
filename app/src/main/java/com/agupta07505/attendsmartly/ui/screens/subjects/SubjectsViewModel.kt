@@ -15,6 +15,7 @@ import com.agupta07505.attendsmartly.data.preferences.UserPreferencesRepository
 import com.agupta07505.attendsmartly.data.repository.AttendSmartlyRepository
 import com.agupta07505.attendsmartly.domain.calculator.AttendanceCalculator
 import com.agupta07505.attendsmartly.domain.calculator.AttendanceSummary
+import com.agupta07505.attendsmartly.domain.calculator.SubjectReportHelper
 import com.agupta07505.attendsmartly.domain.model.AttendanceStatus
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.*
@@ -51,20 +52,19 @@ class SubjectsViewModel(
 
     val subjectsWithSummary: StateFlow<List<SubjectWithSummary>> = combine(
         repository.allSubjects,
-        repository.allSessions,
+        combine(repository.allSessions, repository.allHolidays) { sessions, holidays -> sessions to holidays },
         repository.allUnits,
         _filterFlow,
         userPreferences
-    ) { subjects, sessions, units, filter, prefs ->
-        val validSessions = if (prefs.trackBySemester && (prefs.semesterStartDate.isNotBlank() || prefs.semesterEndDate.isNotBlank())) {
-            sessions.filter { session ->
-                val afterStart = prefs.semesterStartDate.isBlank() || session.sessionDate >= prefs.semesterStartDate
-                val beforeEnd = prefs.semesterEndDate.isBlank() || session.sessionDate <= prefs.semesterEndDate
-                afterStart && beforeEnd
-            }
-        } else {
-            sessions
-        }
+    ) { subjects, sessionsAndHolidays, units, filter, prefs ->
+        val (sessions, holidays) = sessionsAndHolidays
+        val validSessions = SubjectReportHelper.filterActiveNonHolidaySessions(
+            sessions = sessions,
+            holidays = holidays,
+            trackBySemester = prefs.trackBySemester,
+            semesterStartDate = prefs.semesterStartDate,
+            semesterEndDate = prefs.semesterEndDate
+        )
 
         val validSessionIds = validSessions.map { it.id }.toSet()
         val validUnits = units.filter { validSessionIds.contains(it.sessionId) }

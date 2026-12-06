@@ -46,15 +46,17 @@ class SubjectDetailViewModel(
         subject,
         repository.getSessionsForSubject(subjectId),
         repository.getAllUnitsForSubject(subjectId),
-        repository.allEvents,
+        combine(repository.allEvents, repository.allHolidays) { events, holidays -> events to holidays },
         userPreferences
-    ) { sub, sessions, units, events, prefs ->
+    ) { sub, sessions, units, eventsAndHolidays, prefs ->
+        val (events, holidays) = eventsAndHolidays
         val dummySub = sub ?: SubjectEntity(id = subjectId, name = "")
         SubjectReportHelper.buildSubjectReports(
             subjects = listOf(dummySub),
             sessions = sessions,
             units = units,
             events = events,
+            holidays = holidays,
             trackBySemester = prefs.trackBySemester,
             semesterStartDate = prefs.semesterStartDate,
             semesterEndDate = prefs.semesterEndDate,
@@ -96,20 +98,18 @@ class SubjectDetailViewModel(
         subject,
         repository.getSessionsForSubject(subjectId),
         repository.getAllUnitsForSubject(subjectId),
+        repository.allHolidays,
         userPreferences
-    ) { sub, sessions, units, prefs ->
+    ) { sub, sessions, units, holidays, prefs ->
         val target = sub?.targetPercentage ?: 75.0
-        val validUnits = if (prefs.trackBySemester && (prefs.semesterStartDate.isNotBlank() || prefs.semesterEndDate.isNotBlank())) {
-            val sessionDateMap = sessions.associate { it.id to it.sessionDate }
-            units.filter { unit ->
-                val sDate = sessionDateMap[unit.sessionId] ?: ""
-                val afterStart = prefs.semesterStartDate.isBlank() || sDate >= prefs.semesterStartDate
-                val beforeEnd = prefs.semesterEndDate.isBlank() || sDate <= prefs.semesterEndDate
-                afterStart && beforeEnd
-            }
-        } else {
-            units
-        }
+        val validSessionIds = SubjectReportHelper.filterActiveNonHolidaySessions(
+            sessions = sessions,
+            holidays = holidays,
+            trackBySemester = prefs.trackBySemester,
+            semesterStartDate = prefs.semesterStartDate,
+            semesterEndDate = prefs.semesterEndDate
+        ).map { it.id }.toSet()
+        val validUnits = units.filter { validSessionIds.contains(it.sessionId) }
         val statuses = validUnits.mapNotNull {
             try { AttendanceStatus.valueOf(it.status) } catch (e: Exception) { null }
         }

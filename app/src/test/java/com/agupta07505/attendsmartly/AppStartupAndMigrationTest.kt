@@ -118,6 +118,40 @@ class AppStartupAndMigrationTest {
         assertTrue(tables["attendance_sessions"]!!.contains("autoMarked"))
     }
 
+    @Test
+    fun testMigration4To5And1To5AddHolidayEndDate() {
+        val tables4To5 = mutableMapOf(
+            "holidays" to mutableSetOf("id", "date", "title", "notes")
+        )
+        val queries4To5 = mutableListOf<String>()
+        val db4To5 = createMockDb(tables4To5, queries4To5)
+
+        AppDatabase.MIGRATION_4_5.migrate(db4To5)
+        assertTrue(tables4To5["holidays"]!!.contains("endDate"))
+
+        // Idempotent re-run
+        val countBefore = queries4To5.size
+        AppDatabase.MIGRATION_4_5.migrate(db4To5)
+        assertEquals("MIGRATION_4_5 must be idempotent", countBefore, queries4To5.size)
+
+        // Full 1 -> 5 migration
+        val tables1To5 = mutableMapOf(
+            "subjects" to mutableSetOf("id", "name", "code", "type"),
+            "timetable_entries" to mutableSetOf("id", "subjectId", "dayOfWeek"),
+            "attendance_sessions" to mutableSetOf("id", "subjectId", "sessionDate"),
+            "holidays" to mutableSetOf("id", "date", "title", "notes")
+        )
+        val queries1To5 = mutableListOf<String>()
+        val db1To5 = createMockDb(tables1To5, queries1To5)
+
+        AppDatabase.MIGRATION_1_5.migrate(db1To5)
+        assertTrue(queries1To5.any { it.contains("CREATE TABLE IF NOT EXISTS `events`") })
+        assertTrue(tables1To5["subjects"]!!.contains("latitude"))
+        assertTrue(tables1To5["timetable_entries"]!!.contains("autoMarkWindowStart"))
+        assertTrue(tables1To5["attendance_sessions"]!!.contains("autoMarked"))
+        assertTrue(tables1To5["holidays"]!!.contains("endDate"))
+    }
+
     private fun createMockDb(
         tables: MutableMap<String, MutableSet<String>>,
         executedQueries: MutableList<String>

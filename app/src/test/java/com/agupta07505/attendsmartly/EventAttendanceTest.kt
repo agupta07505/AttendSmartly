@@ -280,11 +280,15 @@ class EventAttendanceTest {
 
         val holidayDao = object : HolidayDao {
             override fun getAllHolidays(): Flow<List<HolidayEntity>> = holidays
-            override suspend fun getHolidayByDate(date: String): HolidayEntity? = holidays.value.firstOrNull { it.date == date }
+            override suspend fun getHolidayByDate(date: String): HolidayEntity? = holidays.value.firstOrNull { it.coversDate(date) }
+            override suspend fun getHolidayById(id: Long): HolidayEntity? = holidays.value.firstOrNull { it.id == id }
             override suspend fun insertHoliday(holiday: HolidayEntity): Long {
                 val id = if (holiday.id > 0) holiday.id else nextHolidayId++
                 holidays.value = holidays.value.filterNot { it.id == id } + holiday.copy(id = id)
                 return id
+            }
+            override suspend fun updateHoliday(holiday: HolidayEntity) {
+                holidays.value = holidays.value.map { if (it.id == holiday.id) holiday else it }
             }
             override suspend fun deleteHoliday(holiday: HolidayEntity) = deleteHolidayById(holiday.id)
             override suspend fun deleteHolidayById(id: Long) { holidays.value = holidays.value.filterNot { it.id == id } }
