@@ -81,6 +81,11 @@ fun AnalyticsScreen(
                                 style = MaterialTheme.typography.titleLarge,
                                 fontWeight = FontWeight.Bold
                             )
+                            Text(
+                                text = "Across all subjects",
+                                fontSize = 11.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
                     }
 
@@ -100,6 +105,11 @@ fun AnalyticsScreen(
                                 style = MaterialTheme.typography.titleLarge,
                                 fontWeight = FontWeight.Bold,
                                 color = MaterialTheme.colorScheme.error
+                            )
+                            Text(
+                                text = if (state.subjectsBelowTarget.isEmpty()) "All subjects on track" else "Need extra classes",
+                                fontSize = 11.sp,
+                                color = MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.8f)
                             )
                         }
                     }

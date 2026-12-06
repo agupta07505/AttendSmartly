@@ -520,11 +520,10 @@ fun HomeScreen(
                     }
                 }
 
-                // Overall Progress Summary Card - Clean view without Safe Bunk and Goal Status
+                // Overall Progress Summary Card
                 item {
                     AttendanceProgressCard(
-                        summary = overallSummary,
-                        showSafeBunksAndGoal = false
+                        summary = overallSummary
                     )
                 }
 
