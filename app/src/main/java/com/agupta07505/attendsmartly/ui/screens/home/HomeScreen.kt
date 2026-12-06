@@ -544,7 +544,7 @@ fun HomeScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = if (selectedDate == LocalDate.now()) "Today's Classes" else "Classes on ${DateUtils.formatDateToHuman(selectedDateIso)}",
+                            text = "Classes",
                             style = MaterialTheme.typography.titleLarge,
                             fontWeight = FontWeight.Bold
                         )
