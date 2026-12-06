@@ -798,8 +798,9 @@ object ExportImportUtils {
                     val normName = sub.name.trim().lowercase(Locale.US)
                     val normType = sub.type.trim().lowercase(Locale.US)
 
+                    val rawTypePresent = !(rawSub.type as String?).isNullOrBlank()
                     val existing = subjectsByNameAndType[normName to normType]
-                        ?: subjectsByNameOnly[normName]?.singleOrNull()
+                        ?: if (!rawTypePresent) subjectsByNameOnly[normName]?.singleOrNull() else null
 
                     if (existing != null) {
                         if (rawSub.id != 0L) {

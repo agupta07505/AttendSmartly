@@ -716,9 +716,9 @@ class ExportImportUtilsTest {
 
     private fun createInMemoryRepository(): AttendSmartlyRepository {
         val subjects = MutableStateFlow<List<SubjectEntity>>(emptyList())
-        val entries = MutableStateFlow<List<TimetableEntryEntity>>(emptyList())
+        val entriesFlow = MutableStateFlow<List<TimetableEntryEntity>>(emptyList())
         val sessions = MutableStateFlow<List<AttendanceSessionEntity>>(emptyList())
-        val units = MutableStateFlow<List<AttendanceUnitEntity>>(emptyList())
+        val unitsFlow = MutableStateFlow<List<AttendanceUnitEntity>>(emptyList())
         val holidays = MutableStateFlow<List<HolidayEntity>>(emptyList())
 
         var nextSubId = 1L
@@ -751,43 +751,43 @@ class ExportImportUtilsTest {
         }
 
         val timetableDao = object : TimetableDao {
-            override fun getAllActiveEntries(currentDate: String): Flow<List<TimetableEntryEntity>> = entries.map { list ->
+            override fun getAllActiveEntries(currentDate: String): Flow<List<TimetableEntryEntity>> = entriesFlow.map { list ->
                 list.filter { it.isActive && (it.endDate.isBlank() || it.endDate >= currentDate) }
             }
-            override fun getAllActiveEntriesRaw(): Flow<List<TimetableEntryEntity>> = entries.map { it.filter { e -> e.isActive } }
-            override fun getAllEntries(): Flow<List<TimetableEntryEntity>> = entries
+            override fun getAllActiveEntriesRaw(): Flow<List<TimetableEntryEntity>> = entriesFlow.map { it.filter { e -> e.isActive } }
+            override fun getAllEntries(): Flow<List<TimetableEntryEntity>> = entriesFlow
             override fun getEntriesForDay(dayOfWeek: Int, currentDate: String): Flow<List<TimetableEntryEntity>> =
-                entries.map { it.filter { e -> e.dayOfWeek == dayOfWeek && e.isActive } }
+                entriesFlow.map { it.filter { e -> e.dayOfWeek == dayOfWeek && e.isActive } }
             override fun getEntriesForDayAndDate(dayOfWeek: Int, date: String): Flow<List<TimetableEntryEntity>> =
-                entries.map { it.filter { e -> e.dayOfWeek == dayOfWeek && e.isActive } }
+                entriesFlow.map { it.filter { e -> e.dayOfWeek == dayOfWeek && e.isActive } }
             override fun getEntriesForSubject(subjectId: Long): Flow<List<TimetableEntryEntity>> =
-                entries.map { it.filter { e -> e.subjectId == subjectId } }
-            override suspend fun getEntryById(id: Long): TimetableEntryEntity? = entries.value.find { it.id == id }
+                entriesFlow.map { it.filter { e -> e.subjectId == subjectId } }
+            override suspend fun getEntryById(id: Long): TimetableEntryEntity? = entriesFlow.value.find { it.id == id }
             override suspend fun insertEntry(entry: TimetableEntryEntity): Long {
                 val id = if (entry.id > 0) entry.id else nextEntryId++
                 val copy = entry.copy(id = id)
-                entries.value = entries.value.filterNot { it.id == id } + copy
+                entriesFlow.value = entriesFlow.value.filterNot { it.id == id } + copy
                 return id
             }
-            override suspend fun insertEntries(newEntries: List<TimetableEntryEntity>): List<Long> = newEntries.map { insertEntry(it) }
+            override suspend fun insertEntries(entries: List<TimetableEntryEntity>): List<Long> = entries.map { insertEntry(it) }
             override suspend fun updateEntry(entry: TimetableEntryEntity) {
-                entries.value = entries.value.map { if (it.id == entry.id) entry else it }
+                entriesFlow.value = entriesFlow.value.map { if (it.id == entry.id) entry else it }
             }
-            override suspend fun updateEntries(updatedEntries: List<TimetableEntryEntity>) {
-                updatedEntries.forEach { updateEntry(it) }
+            override suspend fun updateEntries(entries: List<TimetableEntryEntity>) {
+                entries.forEach { updateEntry(it) }
             }
             override suspend fun deleteEntry(entry: TimetableEntryEntity) = deleteEntryById(entry.id)
             override suspend fun deleteEntryById(id: Long) {
-                entries.value = entries.value.filterNot { it.id == id }
+                entriesFlow.value = entriesFlow.value.filterNot { it.id == id }
             }
             override suspend fun endActiveTimetableEntries(endDate: String, updatedAt: Long) {
-                entries.value = entries.value.map { if (it.isActive && (it.endDate.isBlank() || it.endDate > endDate)) it.copy(endDate = endDate) else it }
+                entriesFlow.value = entriesFlow.value.map { if (it.isActive && (it.endDate.isBlank() || it.endDate > endDate)) it.copy(endDate = endDate) else it }
             }
             override suspend fun setEntryEndDate(id: Long, endDate: String, updatedAt: Long) {
-                entries.value = entries.value.map { if (it.id == id) it.copy(endDate = endDate) else it }
+                entriesFlow.value = entriesFlow.value.map { if (it.id == id) it.copy(endDate = endDate) else it }
             }
             override suspend fun deleteAllEntries() {
-                entries.value = emptyList()
+                entriesFlow.value = emptyList()
             }
         }
 
@@ -823,33 +823,33 @@ class ExportImportUtilsTest {
             override suspend fun getSessionsForTimetableEntryFromDate(timetableEntryId: Long, fromDate: String): List<AttendanceSessionEntity> =
                 sessions.value.filter { it.timetableEntryId == timetableEntryId && it.sessionDate >= fromDate }
             override fun getUnitsForSessionFlow(sessionId: Long): Flow<List<AttendanceUnitEntity>> =
-                units.map { it.filter { u -> u.sessionId == sessionId }.sortedBy { u -> u.unitIndex } }
+                unitsFlow.map { it.filter { u -> u.sessionId == sessionId }.sortedBy { u -> u.unitIndex } }
             override suspend fun getUnitsForSession(sessionId: Long): List<AttendanceUnitEntity> =
-                units.value.filter { it.sessionId == sessionId }.sortedBy { it.unitIndex }
-            override fun getAllUnitsForSubject(subjectId: Long): Flow<List<AttendanceUnitEntity>> = units.map { list ->
+                unitsFlow.value.filter { it.sessionId == sessionId }.sortedBy { it.unitIndex }
+            override fun getAllUnitsForSubject(subjectId: Long): Flow<List<AttendanceUnitEntity>> = unitsFlow.map { list ->
                 val ids = sessions.value.filter { it.subjectId == subjectId }.map { it.id }.toSet()
                 list.filter { ids.contains(it.sessionId) }
             }
-            override fun getAllUnits(): Flow<List<AttendanceUnitEntity>> = units
-            override suspend fun getUnitById(unitId: Long): AttendanceUnitEntity? = units.value.find { it.id == unitId }
+            override fun getAllUnits(): Flow<List<AttendanceUnitEntity>> = unitsFlow
+            override suspend fun getUnitById(unitId: Long): AttendanceUnitEntity? = unitsFlow.value.find { it.id == unitId }
             override suspend fun insertUnit(unit: AttendanceUnitEntity): Long {
                 val id = if (unit.id > 0) unit.id else nextUnitId++
                 val copy = unit.copy(id = id)
-                units.value = units.value.filterNot { it.id == id } + copy
+                unitsFlow.value = unitsFlow.value.filterNot { it.id == id } + copy
                 return id
             }
-            override suspend fun insertUnits(newUnits: List<AttendanceUnitEntity>): List<Long> = newUnits.map { insertUnit(it) }
+            override suspend fun insertUnits(units: List<AttendanceUnitEntity>): List<Long> = units.map { insertUnit(it) }
             override suspend fun updateUnit(unit: AttendanceUnitEntity) {
-                units.value = units.value.map { if (it.id == unit.id) unit else it }
+                unitsFlow.value = unitsFlow.value.map { if (it.id == unit.id) unit else it }
             }
-            override suspend fun updateUnits(updatedUnits: List<AttendanceUnitEntity>) {
-                updatedUnits.forEach { updateUnit(it) }
+            override suspend fun updateUnits(units: List<AttendanceUnitEntity>) {
+                units.forEach { updateUnit(it) }
             }
             override suspend fun deleteUnit(unit: AttendanceUnitEntity) {
-                units.value = units.value.filterNot { it.id == unit.id }
+                unitsFlow.value = unitsFlow.value.filterNot { it.id == unit.id }
             }
             override suspend fun deleteUnitsForSession(sessionId: Long) {
-                units.value = units.value.filterNot { it.sessionId == sessionId }
+                unitsFlow.value = unitsFlow.value.filterNot { it.sessionId == sessionId }
             }
         }
 
