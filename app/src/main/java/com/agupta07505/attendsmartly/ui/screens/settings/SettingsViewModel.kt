@@ -204,9 +204,10 @@ class SettingsViewModel(
         }
     }
 
-    fun deleteHoliday(id: Long) {
+    fun deleteHoliday(id: Long, onComplete: () -> Unit = {}) {
         viewModelScope.launch {
             repository.deleteHoliday(id)
+            onComplete()
         }
     }
 

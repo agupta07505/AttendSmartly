@@ -1043,17 +1043,19 @@ fun HomeScreen(
             defaultStartDateIso = selectedDateIso,
             onConfirm = { holiday ->
                 val isUpdate = holidayDialogInitialHoliday != null
+                val previouslyCoveredToday = holidayDialogInitialHoliday?.coversDate(DateUtils.todayIso()) == true
                 viewModel.saveHoliday(holiday) {
                     val todayIso = DateUtils.todayIso()
-                    if (holiday.coversDate(todayIso)) {
-                        if (selectedDateIso == todayIso) {
-                            todaySchedules.forEach {
-                                NotificationHelper.cancelClassReminder(context, it.timetableEntry.id)
-                            }
+                    val coversTodayNow = holiday.coversDate(todayIso)
+                    if (coversTodayNow && selectedDateIso == todayIso) {
+                        todaySchedules.forEach {
+                            NotificationHelper.cancelClassReminder(context, it.timetableEntry.id)
                         }
-                        AutoAttendanceScheduler.scheduleForToday(context)
                     }
                     scope.launch {
+                        if (coversTodayNow || previouslyCoveredToday) {
+                            AutoAttendanceScheduler.scheduleForToday(context)
+                        }
                         val verb = if (isUpdate) "Updated" else "Saved"
                         val effectiveEnd = holiday.effectiveEndDate()
                         val dateSummary = if (holiday.date == effectiveEnd) {
@@ -1100,14 +1102,16 @@ fun HomeScreen(
             confirmButton = {
                 Button(
                     onClick = {
-                        viewModel.deleteHoliday(hol.id)
-                        if (hol.coversDate(DateUtils.todayIso())) {
-                            AutoAttendanceScheduler.scheduleForToday(context)
+                        val coveredToday = hol.coversDate(DateUtils.todayIso())
+                        viewModel.deleteHoliday(hol.id) {
+                            scope.launch {
+                                if (coveredToday) {
+                                    AutoAttendanceScheduler.scheduleForToday(context)
+                                }
+                                snackbarHostState.showSnackbar("Holiday removed")
+                            }
                         }
                         holidayToDelete = null
-                        scope.launch {
-                            snackbarHostState.showSnackbar("Holiday removed")
-                        }
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
                 ) {

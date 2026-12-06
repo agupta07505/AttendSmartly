@@ -2429,9 +2429,13 @@ fun SettingsScreen(
             initialHoliday = holidayDialogInitialHoliday,
             onConfirm = { holiday ->
                 val isUpdate = holidayDialogInitialHoliday != null
+                val previouslyCoveredToday = holidayDialogInitialHoliday?.coversDate(DateUtils.todayIso()) == true
                 viewModel.saveHoliday(holiday) {
-                    if (holiday.coversDate(DateUtils.todayIso())) {
-                        AutoAttendanceScheduler.scheduleForToday(context)
+                    val coversTodayNow = holiday.coversDate(DateUtils.todayIso())
+                    if (coversTodayNow || previouslyCoveredToday) {
+                        coroutineScope.launch {
+                            AutoAttendanceScheduler.scheduleForToday(context)
+                        }
                     }
                     Toast.makeText(
                         context,
@@ -2472,9 +2476,13 @@ fun SettingsScreen(
             confirmButton = {
                 Button(
                     onClick = {
-                        viewModel.deleteHoliday(hol.id)
-                        if (hol.coversDate(DateUtils.todayIso())) {
-                            AutoAttendanceScheduler.scheduleForToday(context)
+                        val coveredToday = hol.coversDate(DateUtils.todayIso())
+                        viewModel.deleteHoliday(hol.id) {
+                            if (coveredToday) {
+                                coroutineScope.launch {
+                                    AutoAttendanceScheduler.scheduleForToday(context)
+                                }
+                            }
                         }
                         holidayToDelete = null
                         Toast.makeText(context, "Holiday removed", Toast.LENGTH_SHORT).show()
