@@ -190,7 +190,11 @@ object AutoAttendanceScheduler {
                     continue
                 }
 
-                val window = AutoAttendanceWindowHelper.resolveCheckWindow(entry, prefs.autoAttendanceDwellMinutes)
+                val window = AutoAttendanceWindowHelper.resolveCheckWindow(
+                    entry = entry,
+                    defaultDwellMinutes = prefs.autoAttendanceDwellMinutes,
+                    defaultTiming = prefs.autoAttendanceCheckTiming
+                )
                     ?: continue
                 val trackerKey = "first_seen_${entry.id}_${todayIso}_${window.windowStart}"
                 val firstSeen = trackerPrefs.getLong(trackerKey, 0L)

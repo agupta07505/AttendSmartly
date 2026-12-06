@@ -93,7 +93,11 @@ object ClassGeofenceManager {
                 val sessionUnits = if (session != null) allUnits.filter { it.sessionId == session.id } else emptyList()
                 if (sessionUnits.any { it.status != AttendanceStatus.UNMARKED.name }) continue
 
-                val window = AutoAttendanceWindowHelper.resolveCheckWindow(entry, prefs.autoAttendanceDwellMinutes)
+                val window = AutoAttendanceWindowHelper.resolveCheckWindow(
+                    entry = entry,
+                    defaultDwellMinutes = prefs.autoAttendanceDwellMinutes,
+                    defaultTiming = prefs.autoAttendanceCheckTiming
+                )
                     ?: continue
                 val windowStartTime = DateUtils.parseTimeOrNull(window.windowStart) ?: continue
                 val windowStartMillis = LocalDateTime.of(targetDate, windowStartTime)

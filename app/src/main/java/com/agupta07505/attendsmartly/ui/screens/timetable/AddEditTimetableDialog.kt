@@ -39,9 +39,11 @@ import com.agupta07505.attendsmartly.data.local.entity.TimetableEntryEntity
 import com.agupta07505.attendsmartly.domain.calculator.AttendanceCalculator
 import com.agupta07505.attendsmartly.domain.calculator.AutoAttendanceWindowHelper
 import com.agupta07505.attendsmartly.domain.calculator.AutoAttendanceWindowMode
+import com.agupta07505.attendsmartly.ui.components.ClassroomRadiusSelector
 import com.agupta07505.attendsmartly.util.DateUtils
 import com.agupta07505.attendsmartly.util.LocationHelper
 import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -85,6 +87,45 @@ fun AddEditTimetableDialog(
         )
     }
     var activeTimePickerTarget by remember { mutableStateOf<String?>(null) } // "WIN_START" or "WIN_END"
+
+    // Recompute preset check window or clamp custom window strictly inside [startTime, endTime]
+    LaunchedEffect(startTime, endTime) {
+        val cStart = DateUtils.toMinutesOfDay(startTime) ?: return@LaunchedEffect
+        val cEnd = DateUtils.toMinutesOfDay(endTime) ?: return@LaunchedEffect
+        if (cEnd <= cStart) return@LaunchedEffect
+        val classSpan = cEnd - cStart
+
+        when (windowMode) {
+            AutoAttendanceWindowMode.FULL_CLASS -> {
+                if (autoMarkRequiredMins != null && autoMarkRequiredMins!! > classSpan) {
+                    autoMarkRequiredMins = classSpan.coerceAtLeast(1)
+                }
+            }
+            AutoAttendanceWindowMode.START_OF_CLASS,
+            AutoAttendanceWindowMode.MID_CLASS,
+            AutoAttendanceWindowMode.END_OF_CLASS -> {
+                val existingSpan = DateUtils.calculateDurationMinutes(autoMarkWindowStart, autoMarkWindowEnd)
+                    .takeIf { it in 1..classSpan }
+                val targetDur = (autoMarkRequiredMins ?: existingSpan ?: 10).coerceIn(1, classSpan)
+                if (autoMarkRequiredMins != null && autoMarkRequiredMins!! > classSpan) {
+                    autoMarkRequiredMins = classSpan
+                }
+                val preset = AutoAttendanceWindowHelper.computePresetWindow(startTime, endTime, windowMode, targetDur)
+                autoMarkWindowStart = preset.first ?: DateUtils.minutesToTime24(cStart)
+                autoMarkWindowEnd = preset.second ?: DateUtils.minutesToTime24(cEnd)
+            }
+            AutoAttendanceWindowMode.CUSTOM -> {
+                val ws = (DateUtils.toMinutesOfDay(autoMarkWindowStart) ?: cStart).coerceIn(cStart, cEnd - 1)
+                val we = (DateUtils.toMinutesOfDay(autoMarkWindowEnd) ?: cEnd).coerceIn(ws + 1, cEnd)
+                autoMarkWindowStart = DateUtils.minutesToTime24(ws)
+                autoMarkWindowEnd = DateUtils.minutesToTime24(we)
+                val windowSpan = we - ws
+                if (autoMarkRequiredMins != null && autoMarkRequiredMins!! > windowSpan) {
+                    autoMarkRequiredMins = windowSpan.coerceAtLeast(1)
+                }
+            }
+        }
+    }
 
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
@@ -136,6 +177,24 @@ fun AddEditTimetableDialog(
     )
 
     val subjectColor = selectedSubject?.let { Color(it.colorValue.toInt()) } ?: MaterialTheme.colorScheme.primary
+
+    val classStartMins = DateUtils.toMinutesOfDay(startTime)
+    val classEndMins = DateUtils.toMinutesOfDay(endTime)
+    val validClassBounds = classStartMins != null && classEndMins != null && classEndMins > classStartMins
+    val classSpanMinutes = if (validClassBounds) (classEndMins!! - classStartMins!!) else 0
+
+    val previewEntry = TimetableEntryEntity(
+        subjectId = selectedSubject?.id ?: 0L,
+        dayOfWeek = dayOfWeek,
+        startTime = DateUtils.normalizeTime24(startTime, "10:00"),
+        endTime = DateUtils.normalizeTime24(endTime, "12:00"),
+        autoMarkWindowStart = if (windowMode == AutoAttendanceWindowMode.FULL_CLASS) null else autoMarkWindowStart.ifBlank { null },
+        autoMarkWindowEnd = if (windowMode == AutoAttendanceWindowMode.FULL_CLASS) null else autoMarkWindowEnd.ifBlank { null },
+        autoMarkRequiredMinutes = autoMarkRequiredMins
+    )
+    val previewWindow = AutoAttendanceWindowHelper.resolveCheckWindow(previewEntry, 5)
+    val hasCustomWindowError = windowMode != AutoAttendanceWindowMode.FULL_CLASS &&
+        (previewWindow == null || !previewWindow.hasCustomWindow)
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -478,6 +537,15 @@ fun AddEditTimetableDialog(
                                     }
                                 }
 
+                                if (latitudeOverride != null && longitudeOverride != null) {
+                                    ClassroomRadiusSelector(
+                                        selectedRadiusMeters = radiusOverride,
+                                        onRadiusSelected = { radiusOverride = it },
+                                        title = "Override Radius:",
+                                        compact = true
+                                    )
+                                }
+
                                 OutlinedButton(
                                     onClick = {
                                         if (LocationHelper.hasLocationPermission(context)) {
@@ -577,8 +645,9 @@ fun AddEditTimetableDialog(
                                                         }
                                                     }
                                                     else -> {
-                                                        val dur = autoMarkRequiredMins ?: 10
-                                                        if (autoMarkRequiredMins == null) autoMarkRequiredMins = dur
+                                                        val boundSpan = classSpanMinutes.takeIf { it > 0 } ?: 120
+                                                        val dur = (autoMarkRequiredMins ?: 10).coerceIn(1, boundSpan)
+                                                        autoMarkRequiredMins = dur
                                                         val preset = AutoAttendanceWindowHelper.computePresetWindow(startTime, endTime, mode, dur)
                                                         autoMarkWindowStart = preset.first ?: ""
                                                         autoMarkWindowEnd = preset.second ?: ""
@@ -591,15 +660,75 @@ fun AddEditTimetableDialog(
                                 }
 
                                 if (windowMode != AutoAttendanceWindowMode.FULL_CLASS) {
+                                    if (validClassBounds && classSpanMinutes >= 1) {
+                                        val cStart = classStartMins!!
+                                        val cEnd = classEndMins!!
+                                        val boundedWinStart = (DateUtils.toMinutesOfDay(autoMarkWindowStart) ?: cStart)
+                                            .coerceIn(cStart, cEnd - 1)
+                                        val boundedWinEnd = (DateUtils.toMinutesOfDay(autoMarkWindowEnd) ?: cEnd)
+                                            .coerceIn(boundedWinStart + 1, cEnd)
+
+                                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween
+                                            ) {
+                                                Text(
+                                                    text = "Lower: ${DateUtils.formatTime(DateUtils.minutesToTime24(cStart))}",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                                Text(
+                                                    text = "Window: ${boundedWinEnd - boundedWinStart}m",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = MaterialTheme.colorScheme.primary
+                                                )
+                                                Text(
+                                                    text = "Upper: ${DateUtils.formatTime(DateUtils.minutesToTime24(cEnd))}",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                            RangeSlider(
+                                                value = (boundedWinStart - cStart).toFloat()..(boundedWinEnd - cStart).toFloat(),
+                                                onValueChange = { range ->
+                                                    val maxStartOffset = (classSpanMinutes - 1).coerceAtLeast(0)
+                                                    val newStartOffset = range.start.roundToInt().coerceIn(0, maxStartOffset)
+                                                    val minEndOffset = (newStartOffset + 1).coerceAtMost(classSpanMinutes)
+                                                    val newEndOffset = range.endInclusive.roundToInt().coerceIn(minEndOffset, classSpanMinutes)
+                                                    val newWinStart = cStart + newStartOffset
+                                                    val newWinEnd = cStart + newEndOffset
+                                                    autoMarkWindowStart = DateUtils.minutesToTime24(newWinStart)
+                                                    autoMarkWindowEnd = DateUtils.minutesToTime24(newWinEnd)
+                                                    windowMode = AutoAttendanceWindowMode.CUSTOM
+                                                    val newSpan = (newWinEnd - newWinStart).coerceAtLeast(1)
+                                                    if (autoMarkRequiredMins != null && autoMarkRequiredMins!! > newSpan) {
+                                                        autoMarkRequiredMins = newSpan
+                                                    }
+                                                },
+                                                valueRange = 0f..classSpanMinutes.toFloat(),
+                                                modifier = Modifier.fillMaxWidth()
+                                            )
+                                        }
+                                    }
+
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
                                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                                     ) {
                                         OutlinedTextField(
                                             value = autoMarkWindowStart,
-                                            onValueChange = {
-                                                autoMarkWindowStart = it
+                                            onValueChange = { raw ->
+                                                autoMarkWindowStart = raw
                                                 windowMode = AutoAttendanceWindowMode.CUSTOM
+                                                val ws = DateUtils.toMinutesOfDay(raw)
+                                                val we = DateUtils.toMinutesOfDay(autoMarkWindowEnd)
+                                                if (ws != null && we != null && we > ws &&
+                                                    autoMarkRequiredMins != null && autoMarkRequiredMins!! > (we - ws)
+                                                ) {
+                                                    autoMarkRequiredMins = (we - ws).coerceAtLeast(1)
+                                                }
                                             },
                                             label = { Text("Check From") },
                                             placeholder = { Text("10:00") },
@@ -613,9 +742,16 @@ fun AddEditTimetableDialog(
                                         )
                                         OutlinedTextField(
                                             value = autoMarkWindowEnd,
-                                            onValueChange = {
-                                                autoMarkWindowEnd = it
+                                            onValueChange = { raw ->
+                                                autoMarkWindowEnd = raw
                                                 windowMode = AutoAttendanceWindowMode.CUSTOM
+                                                val ws = DateUtils.toMinutesOfDay(autoMarkWindowStart)
+                                                val we = DateUtils.toMinutesOfDay(raw)
+                                                if (ws != null && we != null && we > ws &&
+                                                    autoMarkRequiredMins != null && autoMarkRequiredMins!! > (we - ws)
+                                                ) {
+                                                    autoMarkRequiredMins = (we - ws).coerceAtLeast(1)
+                                                }
                                             },
                                             label = { Text("Check Until") },
                                             placeholder = { Text("10:10") },
@@ -630,8 +766,20 @@ fun AddEditTimetableDialog(
                                     }
                                 }
 
+                                val currentWinSpan = DateUtils.calculateDurationMinutes(autoMarkWindowStart, autoMarkWindowEnd)
+                                    .takeIf { it in 1..(classSpanMinutes.takeIf { s -> s > 0 } ?: 1440) }
+                                val maxDurationAllowed = when {
+                                    windowMode == AutoAttendanceWindowMode.CUSTOM && currentWinSpan != null -> currentWinSpan
+                                    classSpanMinutes > 0 -> classSpanMinutes
+                                    else -> 240
+                                }
+
                                 Text(
-                                    text = "Required Stay Duration:",
+                                    text = if (maxDurationAllowed < 20) {
+                                        "Required Stay Duration (max ${maxDurationAllowed}m in bounds):"
+                                    } else {
+                                        "Required Stay Duration:"
+                                    },
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -644,7 +792,8 @@ fun AddEditTimetableDialog(
                                         onClick = {
                                             autoMarkRequiredMins = null
                                             if (windowMode != AutoAttendanceWindowMode.FULL_CLASS && windowMode != AutoAttendanceWindowMode.CUSTOM) {
-                                                val preset = AutoAttendanceWindowHelper.computePresetWindow(startTime, endTime, windowMode, 10)
+                                                val defaultSpan = 10.coerceIn(1, maxDurationAllowed)
+                                                val preset = AutoAttendanceWindowHelper.computePresetWindow(startTime, endTime, windowMode, defaultSpan)
                                                 autoMarkWindowStart = preset.first ?: ""
                                                 autoMarkWindowEnd = preset.second ?: ""
                                             }
@@ -655,6 +804,7 @@ fun AddEditTimetableDialog(
                                         val isSelected = autoMarkRequiredMins == mins
                                         FilterChip(
                                             selected = isSelected,
+                                            enabled = mins <= maxDurationAllowed,
                                             onClick = {
                                                 autoMarkRequiredMins = mins
                                                 if (windowMode != AutoAttendanceWindowMode.FULL_CLASS && windowMode != AutoAttendanceWindowMode.CUSTOM) {
@@ -666,37 +816,18 @@ fun AddEditTimetableDialog(
                                             label = { Text("${mins}m") }
                                         )
                                     }
-                                    if (windowMode == AutoAttendanceWindowMode.CUSTOM &&
-                                        autoMarkWindowStart.isNotBlank() &&
-                                        autoMarkWindowEnd.isNotBlank()
-                                    ) {
-                                        val customSpan = DateUtils.calculateDurationMinutes(autoMarkWindowStart, autoMarkWindowEnd)
-                                        if (customSpan in 1..240) {
-                                            FilterChip(
-                                                selected = autoMarkRequiredMins == customSpan,
-                                                onClick = { autoMarkRequiredMins = customSpan },
-                                                label = { Text("Full (${customSpan}m)") }
-                                            )
-                                        }
+                                    if (windowMode == AutoAttendanceWindowMode.CUSTOM && currentWinSpan != null && currentWinSpan in 1..240) {
+                                        FilterChip(
+                                            selected = autoMarkRequiredMins == currentWinSpan,
+                                            onClick = { autoMarkRequiredMins = currentWinSpan },
+                                            label = { Text("Full (${currentWinSpan}m)") }
+                                        )
                                     }
                                 }
 
-                                val previewEntry = TimetableEntryEntity(
-                                    subjectId = selectedSubject?.id ?: 0L,
-                                    dayOfWeek = dayOfWeek,
-                                    startTime = DateUtils.normalizeTime24(startTime, "10:00"),
-                                    endTime = DateUtils.normalizeTime24(endTime, "12:00"),
-                                    autoMarkWindowStart = if (windowMode == AutoAttendanceWindowMode.FULL_CLASS) null else autoMarkWindowStart.ifBlank { null },
-                                    autoMarkWindowEnd = if (windowMode == AutoAttendanceWindowMode.FULL_CLASS) null else autoMarkWindowEnd.ifBlank { null },
-                                    autoMarkRequiredMinutes = autoMarkRequiredMins
-                                )
-                                val previewWindow = AutoAttendanceWindowHelper.resolveCheckWindow(previewEntry, 5)
-                                val hasCustomError = windowMode != AutoAttendanceWindowMode.FULL_CLASS &&
-                                    (previewWindow == null || !previewWindow.hasCustomWindow)
-
-                                if (hasCustomError) {
+                                if (hasCustomWindowError) {
                                     Text(
-                                        text = "Window must be valid HH:mm and fall inside class hours ($startTime – $endTime).",
+                                        text = "Window must be valid HH:mm and stay inside class bounds ($startTime – $endTime).",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.error
                                     )
@@ -764,7 +895,7 @@ fun AddEditTimetableDialog(
                             )
                             onSave(entry, preservePastHistory, effectiveStartDate)
                         },
-                        enabled = selectedSubject != null && startTime.isNotBlank() && endTime.isNotBlank(),
+                        enabled = selectedSubject != null && startTime.isNotBlank() && endTime.isNotBlank() && !hasCustomWindowError,
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier.testTag("save_timetable_btn")
                     ) {
@@ -836,17 +967,46 @@ fun AddEditTimetableDialog(
             confirmButton = {
                 TextButton(
                     onClick = {
-                        val formatted = String.format(
-                            java.util.Locale.US,
-                            "%02d:%02d",
-                            timePickerState.hour,
-                            timePickerState.minute
-                        )
+                        val pickedMins = timePickerState.hour * 60 + timePickerState.minute
                         windowMode = AutoAttendanceWindowMode.CUSTOM
-                        if (target == "WIN_START") {
-                            autoMarkWindowStart = formatted
+                        if (validClassBounds && classSpanMinutes >= 1) {
+                            val cStart = classStartMins!!
+                            val cEnd = classEndMins!!
+                            if (target == "WIN_START") {
+                                val clampedStart = pickedMins.coerceIn(cStart, cEnd - 1)
+                                val curEnd = DateUtils.toMinutesOfDay(autoMarkWindowEnd)
+                                    ?.coerceIn(cStart + 1, cEnd) ?: cEnd
+                                val adjustedEnd = if (curEnd <= clampedStart) (clampedStart + 1).coerceAtMost(cEnd) else curEnd
+                                autoMarkWindowStart = DateUtils.minutesToTime24(clampedStart)
+                                autoMarkWindowEnd = DateUtils.minutesToTime24(adjustedEnd)
+                                val span = (adjustedEnd - clampedStart).coerceAtLeast(1)
+                                if (autoMarkRequiredMins != null && autoMarkRequiredMins!! > span) {
+                                    autoMarkRequiredMins = span
+                                }
+                            } else {
+                                val clampedEnd = pickedMins.coerceIn(cStart + 1, cEnd)
+                                val curStart = DateUtils.toMinutesOfDay(autoMarkWindowStart)
+                                    ?.coerceIn(cStart, cEnd - 1) ?: cStart
+                                val adjustedStart = if (clampedEnd <= curStart) (clampedEnd - 1).coerceAtLeast(cStart) else curStart
+                                autoMarkWindowStart = DateUtils.minutesToTime24(adjustedStart)
+                                autoMarkWindowEnd = DateUtils.minutesToTime24(clampedEnd)
+                                val span = (clampedEnd - adjustedStart).coerceAtLeast(1)
+                                if (autoMarkRequiredMins != null && autoMarkRequiredMins!! > span) {
+                                    autoMarkRequiredMins = span
+                                }
+                            }
                         } else {
-                            autoMarkWindowEnd = formatted
+                            val formatted = String.format(
+                                java.util.Locale.US,
+                                "%02d:%02d",
+                                timePickerState.hour,
+                                timePickerState.minute
+                            )
+                            if (target == "WIN_START") {
+                                autoMarkWindowStart = formatted
+                            } else {
+                                autoMarkWindowEnd = formatted
+                            }
                         }
                         activeTimePickerTarget = null
                     }

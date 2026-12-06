@@ -63,6 +63,7 @@ object LocationAttendanceManager {
         context: Context,
         schedules: List<ClassScheduleItem>,
         defaultDwellMinutes: Int,
+        defaultTiming: String = "FULL_CLASS",
         now: LocalTime = LocalTime.now()
     ): Boolean {
         val todayIso = DateUtils.todayIso()
@@ -76,7 +77,11 @@ object LocationAttendanceManager {
             val alreadyMarked = item.units.any { it.status != AttendanceStatus.UNMARKED.name }
             if (alreadyMarked) continue
 
-            val window = AutoAttendanceWindowHelper.resolveCheckWindow(item.timetableEntry, defaultDwellMinutes) ?: continue
+            val window = AutoAttendanceWindowHelper.resolveCheckWindow(
+                entry = item.timetableEntry,
+                defaultDwellMinutes = defaultDwellMinutes,
+                defaultTiming = defaultTiming
+            ) ?: continue
             val trackerKey = buildTrackerKey(item.timetableEntry.id, todayIso, window.windowStart)
             val hasActiveFirstSeen = sharedPrefs.getLong(trackerKey, 0L) > 0L
             if (AutoAttendanceWindowHelper.isTimeWithinCheckWindow(now, window, hasActiveFirstSeen)) {
@@ -149,7 +154,11 @@ object LocationAttendanceManager {
                 continue
             }
 
-            val window = AutoAttendanceWindowHelper.resolveCheckWindow(entry, prefs.autoAttendanceDwellMinutes)
+            val window = AutoAttendanceWindowHelper.resolveCheckWindow(
+                entry = entry,
+                defaultDwellMinutes = prefs.autoAttendanceDwellMinutes,
+                defaultTiming = prefs.autoAttendanceCheckTiming
+            )
                 ?: continue
             val trackerKey = buildTrackerKey(entry.id, todayIso, window.windowStart)
             val firstSeen = sharedPrefs.getLong(trackerKey, 0L)

@@ -477,6 +477,24 @@ class ExportImportUtilsTest {
         assertEquals(12.9716, sanitizedEntry.latitude!!, 0.0001)
         assertEquals(77.5946, sanitizedEntry.longitude!!, 0.0001)
         assertEquals(75, sanitizedEntry.locationRadiusMeters)
+
+        // Tight classroom radii (5m, 10m, 20m, and 1m..5000m custom bounds) should be preserved
+        listOf(1, 5, 10, 20, 5000).forEach { validRadius ->
+            val subWithRadius = ExportImportUtils.sanitizeSubject(
+                validSubject.copy(locationRadiusMeters = validRadius)
+            )
+            assertEquals(validRadius, subWithRadius.locationRadiusMeters)
+
+            val slotWithRadius = ExportImportUtils.sanitizeTimetableEntry(
+                entry.copy(locationRadiusMeters = validRadius)
+            )
+            assertEquals(validRadius, slotWithRadius.locationRadiusMeters)
+        }
+
+        // Zero or > 5000m radius should fall back to default 50m
+        assertEquals(50, ExportImportUtils.sanitizeSubject(validSubject.copy(locationRadiusMeters = 0)).locationRadiusMeters)
+        assertEquals(50, ExportImportUtils.sanitizeSubject(validSubject.copy(locationRadiusMeters = 5001)).locationRadiusMeters)
+        assertEquals(50, ExportImportUtils.sanitizeTimetableEntry(entry.copy(locationRadiusMeters = 0)).locationRadiusMeters)
     }
 
     @Test

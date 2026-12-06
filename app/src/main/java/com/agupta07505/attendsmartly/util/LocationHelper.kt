@@ -14,6 +14,7 @@ import android.content.pm.PackageManager
 import android.location.Location
 import android.location.LocationManager
 import android.os.Build
+import android.os.PowerManager
 import androidx.core.content.ContextCompat
 import com.google.android.gms.location.LocationServices
 import com.google.android.gms.location.Priority
@@ -54,6 +55,19 @@ object LocationHelper {
             ) == PackageManager.PERMISSION_GRANTED
         } else {
             hasLocationPermission(context)
+        }
+    }
+
+    fun isIgnoringBatteryOptimizations(context: Context): Boolean {
+        return try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return true
+                pm.isIgnoringBatteryOptimizations(context.packageName)
+            } else {
+                true
+            }
+        } catch (_: Throwable) {
+            true
         }
     }
 
@@ -125,7 +139,7 @@ object LocationHelper {
     ): Location? {
         if (!hasLocationPermission(context)) return null
 
-        val maxAcceptableAccuracy = maxOf(targetRadiusMeters * 1.5f, 100f)
+        val maxAcceptableAccuracy = maxOf(targetRadiusMeters.toFloat(), 25f)
         val freshCacheMaxAge = if (batteryMode == "HIGH_ACCURACY") 15_000L else 45_000L
         val cached = getLastKnownLocationFromAnyProvider(
             context = context,
@@ -149,7 +163,7 @@ object LocationHelper {
         // skip high-power GPS completely to save battery.
         if (balancedLoc != null && targetLat != null && targetLng != null) {
             val distance = distanceMeters(balancedLoc.latitude, balancedLoc.longitude, targetLat, targetLng)
-            val definitelyInside = distance <= targetRadiusMeters && balancedLoc.accuracy <= maxOf(targetRadiusMeters.toFloat(), 65f)
+            val definitelyInside = distance <= targetRadiusMeters && balancedLoc.accuracy <= targetRadiusMeters.toFloat()
             val clearlyFarOutside = distance > (targetRadiusMeters + balancedLoc.accuracy + ADAPTIVE_CAMPUS_GPS_ESCALATION_BUFFER_METERS)
             if (definitelyInside || clearlyFarOutside) {
                 return balancedLoc

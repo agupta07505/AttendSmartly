@@ -152,6 +152,7 @@ class ReminderWorker(
                             context = context,
                             schedules = scheduleItems,
                             defaultDwellMinutes = userPrefs.autoAttendanceDwellMinutes,
+                            defaultTiming = userPrefs.autoAttendanceCheckTiming,
                             now = now
                         )
                     ) {

@@ -40,6 +40,7 @@ import androidx.compose.ui.window.DialogProperties
 import com.agupta07505.attendsmartly.data.local.entity.SubjectEntity
 import com.agupta07505.attendsmartly.domain.calculator.AttendanceCalculator
 import com.agupta07505.attendsmartly.domain.model.SubjectType
+import com.agupta07505.attendsmartly.ui.components.ClassroomRadiusSelector
 import com.agupta07505.attendsmartly.ui.theme.SubjectPalette
 import com.agupta07505.attendsmartly.util.LocationHelper
 import kotlinx.coroutines.launch
@@ -521,30 +522,12 @@ fun AddEditSubjectDialog(
 
                                 // Range radius selector
                                 if (latitude != null && longitude != null) {
-                                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                        Text(
-                                            text = "Classroom Range Radius:",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                        ) {
-                                            listOf(25, 50, 100, 150).forEach { r ->
-                                                val selected = radiusMeters == r
-                                                FilterChip(
-                                                    selected = selected,
-                                                    onClick = { radiusMeters = r },
-                                                    label = { Text("${r}m") },
-                                                    colors = FilterChipDefaults.filterChipColors(
-                                                        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                                                        selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
-                                                    )
-                                                )
-                                            }
-                                        }
-                                    }
+                                    ClassroomRadiusSelector(
+                                        selectedRadiusMeters = radiusMeters,
+                                        onRadiusSelected = { radiusMeters = it },
+                                        title = "Classroom Range Radius:",
+                                        compact = true
+                                    )
                                 }
                             }
                         }

@@ -78,6 +78,12 @@ class SettingsViewModel(
         }
     }
 
+    fun updateAutoAttendanceCheckTiming(timing: String) {
+        viewModelScope.launch {
+            preferencesRepository.updateAutoAttendanceCheckTiming(timing)
+        }
+    }
+
     fun updateAutoAttendanceBatteryMode(mode: String) {
         viewModelScope.launch {
             preferencesRepository.updateAutoAttendanceBatteryMode(mode)

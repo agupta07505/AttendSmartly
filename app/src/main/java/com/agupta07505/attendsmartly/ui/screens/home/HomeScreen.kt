@@ -117,6 +117,7 @@ fun HomeScreen(
         todaySchedules,
         userPreferences.autoAttendanceEnabled,
         userPreferences.autoAttendanceDwellMinutes,
+        userPreferences.autoAttendanceCheckTiming,
         userPreferences.autoAttendanceBatteryMode
     ) {
         if (userPreferences.autoAttendanceEnabled) {
@@ -130,7 +131,8 @@ fun HomeScreen(
             LocationAttendanceManager.hasActiveCheckWindowInSchedule(
                 context = context,
                 schedules = todaySchedules,
-                defaultDwellMinutes = userPreferences.autoAttendanceDwellMinutes
+                defaultDwellMinutes = userPreferences.autoAttendanceDwellMinutes,
+                defaultTiming = userPreferences.autoAttendanceCheckTiming
             )
         ) {
             try {
@@ -535,7 +537,9 @@ fun HomeScreen(
                                 scope.launch {
                                     snackbarHostState.showSnackbar("Reschedule reverted.")
                                 }
-                            }
+                            },
+                            defaultDwellMinutes = userPreferences.autoAttendanceDwellMinutes,
+                            defaultCheckTiming = userPreferences.autoAttendanceCheckTiming
                         )
                     }
                 }

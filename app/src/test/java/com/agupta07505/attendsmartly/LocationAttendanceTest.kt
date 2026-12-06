@@ -130,6 +130,7 @@ class LocationAttendanceTest {
         assertTrue("Auto-attendance should be enabled by default", prefs.autoAttendanceEnabled)
         assertEquals(5, prefs.autoAttendanceDwellMinutes)
         assertEquals(50, prefs.autoAttendanceRadiusMeters)
+        assertEquals("FULL_CLASS", prefs.autoAttendanceCheckTiming)
         assertEquals("ADAPTIVE", prefs.autoAttendanceBatteryMode)
     }
 
@@ -237,5 +238,90 @@ class LocationAttendanceTest {
         assertNotNull(delay)
         // Midpoint is 5 min (300,000 ms) + 2,000 ms buffer
         assertTrue("Expected midpoint delay around 5m, got $delay", delay!! in 295_000L..310_000L)
+    }
+
+    @Test
+    fun testGlobalTimingStartMidEndBoundedByClassHours() {
+        val longEntry = TimetableEntryEntity(
+            id = 10,
+            subjectId = 1,
+            dayOfWeek = 1,
+            startTime = "09:00",
+            endTime = "11:00"
+        )
+
+        val startWin = AutoAttendanceWindowHelper.resolveCheckWindow(
+            entry = longEntry,
+            defaultDwellMinutes = 10,
+            defaultTiming = "START_OF_CLASS"
+        )!!
+        assertEquals("09:00", startWin.windowStart)
+        assertEquals("09:10", startWin.windowEnd)
+        assertEquals(10, startWin.requiredMinutes)
+
+        val midWin = AutoAttendanceWindowHelper.resolveCheckWindow(
+            entry = longEntry,
+            defaultDwellMinutes = 10,
+            defaultTiming = "MID_CLASS"
+        )!!
+        assertEquals("09:55", midWin.windowStart)
+        assertEquals("10:05", midWin.windowEnd)
+        assertEquals(10, midWin.requiredMinutes)
+
+        val endWin = AutoAttendanceWindowHelper.resolveCheckWindow(
+            entry = longEntry,
+            defaultDwellMinutes = 10,
+            defaultTiming = "END_OF_CLASS"
+        )!!
+        assertEquals("10:50", endWin.windowStart)
+        assertEquals("11:00", endWin.windowEnd)
+        assertEquals(10, endWin.requiredMinutes)
+
+        // When dwell exceeds class length, lower and upper bounds are strictly class start & end
+        val shortEntry = TimetableEntryEntity(
+            id = 11,
+            subjectId = 1,
+            dayOfWeek = 1,
+            startTime = "09:00",
+            endTime = "09:07"
+        )
+        listOf("START_OF_CLASS", "MID_CLASS", "END_OF_CLASS", "FULL_CLASS").forEach { timing ->
+            val bounded = AutoAttendanceWindowHelper.resolveCheckWindow(
+                entry = shortEntry,
+                defaultDwellMinutes = 15,
+                defaultTiming = timing
+            )!!
+            assertEquals("09:00", bounded.windowStart)
+            assertEquals("09:07", bounded.windowEnd)
+            assertEquals(7, bounded.requiredMinutes)
+        }
+
+        // Per-slot custom window takes precedence over global timing
+        val customOverrideEntry = longEntry.copy(
+            autoMarkWindowStart = "10:15",
+            autoMarkWindowEnd = "10:30",
+            autoMarkRequiredMinutes = 10
+        )
+        val overridden = AutoAttendanceWindowHelper.resolveCheckWindow(
+            entry = customOverrideEntry,
+            defaultDwellMinutes = 5,
+            defaultTiming = "START_OF_CLASS"
+        )!!
+        assertEquals("10:15", overridden.windowStart)
+        assertEquals("10:30", overridden.windowEnd)
+        assertEquals(10, overridden.requiredMinutes)
+    }
+
+    @Test
+    fun testSmallClassroomRadiusGeoCheck() {
+        val roomLat = 28.6139
+        val roomLng = 77.2090
+        // ~11.1 meters north of room center
+        val elevenMetersAwayLat = roomLat + 0.0001
+
+        assertTrue(LocationHelper.isWithinRange(roomLat, roomLng, roomLat, roomLng, radiusMeters = 5))
+        assertFalse(LocationHelper.isWithinRange(elevenMetersAwayLat, roomLng, roomLat, roomLng, radiusMeters = 5))
+        assertFalse(LocationHelper.isWithinRange(elevenMetersAwayLat, roomLng, roomLat, roomLng, radiusMeters = 10))
+        assertTrue(LocationHelper.isWithinRange(elevenMetersAwayLat, roomLng, roomLat, roomLng, radiusMeters = 20))
     }
 }

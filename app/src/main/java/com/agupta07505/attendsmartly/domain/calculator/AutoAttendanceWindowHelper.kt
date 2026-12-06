@@ -38,7 +38,8 @@ object AutoAttendanceWindowHelper {
 
     fun resolveCheckWindow(
         entry: TimetableEntryEntity,
-        defaultDwellMinutes: Int
+        defaultDwellMinutes: Int,
+        defaultTiming: String = "FULL_CLASS"
     ): ResolvedCheckWindow? {
         val rawClassStart = DateUtils.toMinutesOfDay(entry.startTime) ?: return null
         val rawClassEnd = DateUtils.toMinutesOfDay(entry.endTime) ?: return null
@@ -59,9 +60,39 @@ object AutoAttendanceWindowHelper {
             null
         }
 
-        val winStartMin = validCustom?.first ?: rawClassStart
-        val winEndMin = validCustom?.second ?: adjustedClassEnd
-        val hasCustomWindow = validCustom != null
+        val defaultMode = try {
+            AutoAttendanceWindowMode.valueOf(defaultTiming)
+        } catch (_: Exception) {
+            AutoAttendanceWindowMode.FULL_CLASS
+        }
+
+        val requestedDurationForPreset = (entry.autoMarkRequiredMinutes ?: defaultDwellMinutes).coerceAtLeast(1)
+        val fallbackPreset = if (validCustom == null &&
+            defaultMode != AutoAttendanceWindowMode.FULL_CLASS &&
+            defaultMode != AutoAttendanceWindowMode.CUSTOM
+        ) {
+            val (pStart, pEnd) = computePresetWindow(entry.startTime, entry.endTime, defaultMode, requestedDurationForPreset)
+            val pStartMin = DateUtils.toMinutesOfDay(pStart)
+            val pEndMin = DateUtils.toMinutesOfDay(pEnd)
+            if (pStartMin != null && pEndMin != null) {
+                val adjPStart = if (pStartMin < rawClassStart && adjustedClassEnd > 24 * 60) pStartMin + 24 * 60 else pStartMin
+                val adjPEnd = if (pEndMin <= adjPStart) pEndMin + 24 * 60 else pEndMin
+                if (adjPStart >= rawClassStart && adjPEnd <= adjustedClassEnd && adjPEnd > adjPStart) {
+                    adjPStart to adjPEnd
+                } else {
+                    null
+                }
+            } else {
+                null
+            }
+        } else {
+            null
+        }
+
+        val chosenWindow = validCustom ?: fallbackPreset
+        val winStartMin = chosenWindow?.first ?: rawClassStart
+        val winEndMin = chosenWindow?.second ?: adjustedClassEnd
+        val hasCustomWindow = chosenWindow != null
 
         val windowSpanMinutes = (winEndMin - winStartMin).coerceAtLeast(1)
         val requestedMinutes = (entry.autoMarkRequiredMinutes ?: defaultDwellMinutes).coerceAtLeast(1)

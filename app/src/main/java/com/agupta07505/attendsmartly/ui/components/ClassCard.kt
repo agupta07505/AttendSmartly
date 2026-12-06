@@ -50,6 +50,8 @@ fun ClassCard(
     onMoreOptions: () -> Unit = {},
     onReschedule: () -> Unit = {},
     onCancelReschedule: () -> Unit = {},
+    defaultDwellMinutes: Int = 5,
+    defaultCheckTiming: String = "FULL_CLASS",
     modifier: Modifier = Modifier
 ) {
     val subjectColor = Color(subject.colorValue.toInt())
@@ -195,8 +197,16 @@ fun ClassCard(
                             }
                         } else if (hasLocation) {
                             val radius = timetableEntry.locationRadiusMeters.takeIf { it > 0 } ?: subject.locationRadiusMeters
-                            val customWindow = AutoAttendanceWindowHelper.resolveCheckWindow(timetableEntry, 5)
-                                ?.takeIf { it.hasCustomWindow }
+                            val resolvedWindow = AutoAttendanceWindowHelper.resolveCheckWindow(
+                                entry = timetableEntry,
+                                defaultDwellMinutes = defaultDwellMinutes,
+                                defaultTiming = defaultCheckTiming
+                            )
+                            val showWindowTime = resolvedWindow != null && (
+                                resolvedWindow.hasCustomWindow ||
+                                    resolvedWindow.windowStart != DateUtils.normalizeTime24(timetableEntry.startTime) ||
+                                    resolvedWindow.windowEnd != DateUtils.normalizeTime24(timetableEntry.endTime)
+                                )
                             Surface(
                                 shape = RoundedCornerShape(6.dp),
                                 color = MaterialTheme.colorScheme.surfaceVariant
@@ -213,8 +223,8 @@ fun ClassCard(
                                         tint = MaterialTheme.colorScheme.primary
                                     )
                                     Text(
-                                        text = if (customWindow != null) {
-                                            "${radius}m • ${customWindow.windowStart}-${customWindow.windowEnd}"
+                                        text = if (showWindowTime && resolvedWindow != null) {
+                                            "${radius}m • ${resolvedWindow.windowStart}-${resolvedWindow.windowEnd}"
                                         } else {
                                             "${radius}m"
                                         },

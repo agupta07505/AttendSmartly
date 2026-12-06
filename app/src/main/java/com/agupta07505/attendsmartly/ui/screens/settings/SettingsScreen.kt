@@ -62,6 +62,10 @@ import java.time.ZoneId
 import java.time.ZoneOffset
 
 import androidx.compose.ui.graphics.Color
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.agupta07505.attendsmartly.ui.components.ClassroomRadiusSelector
 import com.agupta07505.attendsmartly.ui.theme.PresetThemeColors
 import com.agupta07505.attendsmartly.ui.theme.parseColorHex
 
@@ -155,6 +159,20 @@ fun SettingsScreen(
     }
 
     var locationPermissionRefreshTrigger by remember { mutableIntStateOf(0) }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                locationPermissionRefreshTrigger++
+                coroutineScope.launch { AutoAttendanceScheduler.scheduleForToday(context) }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
+
     val locationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
     ) {
@@ -751,8 +769,14 @@ fun SettingsScreen(
                                                         "HIGH_ACCURACY" -> "High Accuracy"
                                                         else -> "Smart Adaptive"
                                                     }
+                                                    val timingLabel = when (prefs.autoAttendanceCheckTiming) {
+                                                        "START_OF_CLASS" -> "Start"
+                                                        "MID_CLASS" -> "Mid"
+                                                        "END_OF_CLASS" -> "End"
+                                                        else -> "Full Class"
+                                                    }
                                                     Text(
-                                                        if (prefs.autoAttendanceEnabled) "Marks Present after ${prefs.autoAttendanceDwellMinutes}m • $batteryLabel"
+                                                        if (prefs.autoAttendanceEnabled) "Marks after ${prefs.autoAttendanceDwellMinutes}m ($timingLabel) • $batteryLabel"
                                                         else "Off — Manual attendance marking only",
                                                         style = MaterialTheme.typography.bodySmall,
                                                         color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -782,82 +806,182 @@ fun SettingsScreen(
                                         if (prefs.autoAttendanceEnabled) {
                                             HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
 
-                                            // Permission Status Info
-                                            val hasPermission = remember(locationPermissionRefreshTrigger) { LocationHelper.hasLocationPermission(context) }
-                                            val hasBgPermission = remember(locationPermissionRefreshTrigger) { LocationHelper.hasBackgroundLocationPermission(context) }
+                                            // Permission & Battery Status Info (refreshes automatically on ON_RESUME)
+                                            val hasPermission = remember(locationPermissionRefreshTrigger, currentSection) {
+                                                LocationHelper.hasLocationPermission(context)
+                                            }
+                                            val hasBgPermission = remember(locationPermissionRefreshTrigger, currentSection) {
+                                                LocationHelper.hasBackgroundLocationPermission(context)
+                                            }
+                                            val isBatteryUnrestricted = remember(locationPermissionRefreshTrigger, currentSection) {
+                                                LocationHelper.isIgnoringBatteryOptimizations(context)
+                                            }
 
-                                            Surface(
-                                                shape = RoundedCornerShape(12.dp),
-                                                color = if (hasPermission) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
-                                                        else MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.35f)
-                                            ) {
-                                                Row(
-                                                    modifier = Modifier
-                                                        .fillMaxWidth()
-                                                        .padding(12.dp),
-                                                    verticalAlignment = Alignment.CenterVertically,
-                                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                            val openAppDetailsSettings: () -> Unit = {
+                                                val intent = Intent(
+                                                    Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                                    Uri.fromParts("package", context.packageName, null)
+                                                )
+                                                try { context.startActivity(intent) } catch (_: Exception) {}
+                                            }
+
+                                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                Surface(
+                                                    shape = RoundedCornerShape(12.dp),
+                                                    color = if (hasPermission) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
+                                                            else MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.35f)
                                                 ) {
-                                                    Icon(
-                                                        imageVector = if (hasPermission) Icons.Default.GpsFixed else Icons.Default.GpsOff,
-                                                        contentDescription = null,
-                                                        tint = if (hasPermission) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
-                                                        modifier = Modifier.size(20.dp)
-                                                    )
-                                                    Column(modifier = Modifier.weight(1f)) {
-                                                        Text(
-                                                            text = if (hasPermission) {
-                                                                if (hasBgPermission) "Location Permission: All the time"
-                                                                else "Location Permission: While in Use"
-                                                            } else {
-                                                                "Location Permission Required"
-                                                            },
-                                                            fontWeight = FontWeight.Bold,
-                                                            style = MaterialTheme.typography.bodySmall,
-                                                            color = if (hasPermission) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.error
+                                                    Row(
+                                                        modifier = Modifier
+                                                            .fillMaxWidth()
+                                                            .padding(12.dp),
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                                    ) {
+                                                        Icon(
+                                                            imageVector = if (hasPermission) Icons.Default.GpsFixed else Icons.Default.GpsOff,
+                                                            contentDescription = null,
+                                                            tint = if (hasPermission) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
+                                                            modifier = Modifier.size(20.dp)
                                                         )
-                                                        Text(
-                                                            text = if (hasPermission) {
-                                                                if (hasBgPermission) "Checks only inside scheduled class windows for minimal battery drain."
-                                                                else "Works while app is open; allow background access for closed-app checks."
-                                                            } else {
-                                                                "Grant permission so AttendSmartly can verify classroom arrival."
-                                                            },
-                                                            style = MaterialTheme.typography.labelSmall,
-                                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                                        )
-                                                    }
-                                                    if (!hasPermission) {
-                                                        TextButton(
-                                                            onClick = {
-                                                                locationPermissionLauncher.launch(
-                                                                    arrayOf(
-                                                                        Manifest.permission.ACCESS_FINE_LOCATION,
-                                                                        Manifest.permission.ACCESS_COARSE_LOCATION
-                                                                    )
-                                                                )
-                                                            }
-                                                        ) {
-                                                            Text("Grant")
-                                                        }
-                                                    } else if (!hasBgPermission && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                                                        TextButton(
-                                                            onClick = {
-                                                                if (Build.VERSION.SDK_INT == Build.VERSION_CODES.Q) {
-                                                                    locationPermissionLauncher.launch(arrayOf(Manifest.permission.ACCESS_BACKGROUND_LOCATION))
+                                                        Column(modifier = Modifier.weight(1f)) {
+                                                            Text(
+                                                                text = if (hasPermission) {
+                                                                    if (hasBgPermission) "Location Permission: All the time"
+                                                                    else "Location Permission: While in Use"
                                                                 } else {
-                                                                    val intent = Intent(
-                                                                        Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                                                                        Uri.fromParts("package", context.packageName, null)
+                                                                    "Location Permission Required"
+                                                                },
+                                                                fontWeight = FontWeight.Bold,
+                                                                style = MaterialTheme.typography.bodySmall,
+                                                                color = if (hasPermission) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.error
+                                                            )
+                                                            Text(
+                                                                text = if (hasPermission) {
+                                                                    if (hasBgPermission) "Checks only inside scheduled class windows for minimal battery drain."
+                                                                    else "Works while app is open; allow 'All the time' in App Info for closed-app checks."
+                                                                } else {
+                                                                    "Grant permission so AttendSmartly can verify classroom arrival."
+                                                                },
+                                                                style = MaterialTheme.typography.labelSmall,
+                                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                            )
+                                                        }
+                                                        if (!hasPermission) {
+                                                            TextButton(
+                                                                onClick = {
+                                                                    locationPermissionLauncher.launch(
+                                                                        arrayOf(
+                                                                            Manifest.permission.ACCESS_FINE_LOCATION,
+                                                                            Manifest.permission.ACCESS_COARSE_LOCATION
+                                                                        )
                                                                     )
-                                                                    try { context.startActivity(intent) } catch (_: Exception) {}
                                                                 }
+                                                            ) {
+                                                                Text("Grant")
                                                             }
-                                                        ) {
-                                                            Text("Allow")
+                                                        } else if (!hasBgPermission && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                                                            TextButton(
+                                                                onClick = {
+                                                                    if (Build.VERSION.SDK_INT == Build.VERSION_CODES.Q) {
+                                                                        locationPermissionLauncher.launch(arrayOf(Manifest.permission.ACCESS_BACKGROUND_LOCATION))
+                                                                    } else {
+                                                                        openAppDetailsSettings()
+                                                                    }
+                                                                }
+                                                            ) {
+                                                                Text("Allow")
+                                                            }
                                                         }
                                                     }
                                                 }
+
+                                                Surface(
+                                                    shape = RoundedCornerShape(12.dp),
+                                                    color = if (isBatteryUnrestricted) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.25f)
+                                                            else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+                                                ) {
+                                                    Row(
+                                                        modifier = Modifier
+                                                            .fillMaxWidth()
+                                                            .padding(12.dp),
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                                    ) {
+                                                        Icon(
+                                                            imageVector = if (isBatteryUnrestricted) Icons.Default.BatteryChargingFull else Icons.Default.BatteryAlert,
+                                                            contentDescription = null,
+                                                            tint = if (isBatteryUnrestricted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                            modifier = Modifier.size(20.dp)
+                                                        )
+                                                        Column(modifier = Modifier.weight(1f)) {
+                                                            Text(
+                                                                text = if (isBatteryUnrestricted) "Battery: Unrestricted" else "Battery: Optimized / Restricted",
+                                                                fontWeight = FontWeight.Bold,
+                                                                style = MaterialTheme.typography.bodySmall,
+                                                                color = MaterialTheme.colorScheme.onSurface
+                                                            )
+                                                            Text(
+                                                                text = if (isBatteryUnrestricted) {
+                                                                    "Exact class-window alarms can wake reliably even when the app is closed."
+                                                                } else {
+                                                                    "Set App Battery usage to Unrestricted in Settings so scheduled checks aren't delayed."
+                                                                },
+                                                                style = MaterialTheme.typography.labelSmall,
+                                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                            )
+                                                        }
+                                                        if (!isBatteryUnrestricted) {
+                                                            TextButton(onClick = openAppDetailsSettings) {
+                                                                Text("Settings")
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+
+                                            // Default Check-In Timing (Start / Mid / End / Full Class)
+                                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                Text(
+                                                    text = "Default Check-In Timing:",
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                                FlowRow(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                                ) {
+                                                    listOf(
+                                                        "FULL_CLASS" to "Full Class",
+                                                        "START_OF_CLASS" to "Start",
+                                                        "MID_CLASS" to "Mid Class",
+                                                        "END_OF_CLASS" to "End"
+                                                    ).forEach { (timing, label) ->
+                                                        val selected = prefs.autoAttendanceCheckTiming == timing
+                                                        FilterChip(
+                                                            selected = selected,
+                                                            onClick = {
+                                                                viewModel.updateAutoAttendanceCheckTiming(timing)
+                                                                coroutineScope.launch { AutoAttendanceScheduler.scheduleForToday(context) }
+                                                            },
+                                                            label = { Text(label) },
+                                                            leadingIcon = if (selected) {
+                                                                { Icon(Icons.Default.Check, null, modifier = Modifier.size(16.dp)) }
+                                                            } else null
+                                                        )
+                                                    }
+                                                }
+                                                Text(
+                                                    text = when (prefs.autoAttendanceCheckTiming) {
+                                                        "START_OF_CLASS" -> "Checks the first ${prefs.autoAttendanceDwellMinutes}m of class (bounded by class start & end)."
+                                                        "MID_CLASS" -> "Checks a ${prefs.autoAttendanceDwellMinutes}m window centered at mid-class (bounded by class hours)."
+                                                        "END_OF_CLASS" -> "Checks the final ${prefs.autoAttendanceDwellMinutes}m before class ends (bounded by class hours)."
+                                                        else -> "Allows auto check-in anytime during scheduled class hours (slots can override with a custom window)."
+                                                    },
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
                                             }
 
                                             // Default Dwell Duration Requirement
@@ -937,29 +1061,11 @@ fun SettingsScreen(
                                             }
 
                                             // Default range radius selector
-                                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                                Text(
-                                                    text = "Default Classroom Range Radius:",
-                                                    style = MaterialTheme.typography.labelMedium,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                                )
-                                                Row(
-                                                    modifier = Modifier.fillMaxWidth(),
-                                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                                ) {
-                                                    listOf(25, 50, 100, 150).forEach { r ->
-                                                        val selected = prefs.autoAttendanceRadiusMeters == r
-                                                        FilterChip(
-                                                            selected = selected,
-                                                            onClick = { viewModel.updateAutoAttendanceRadiusMeters(r) },
-                                                            label = { Text("${r}m") },
-                                                            leadingIcon = if (selected) {
-                                                                { Icon(Icons.Default.Check, null, modifier = Modifier.size(16.dp)) }
-                                                            } else null
-                                                        )
-                                                    }
-                                                }
-                                            }
+                                            ClassroomRadiusSelector(
+                                                selectedRadiusMeters = prefs.autoAttendanceRadiusMeters,
+                                                onRadiusSelected = { viewModel.updateAutoAttendanceRadiusMeters(it) },
+                                                title = "Default Classroom Range Radius:"
+                                            )
                                         }
                                     }
                                 }

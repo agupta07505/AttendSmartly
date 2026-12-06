@@ -261,7 +261,7 @@ object ExportImportUtils {
         val notes = rawNotes?.trim() ?: ""
         val lat = if (sub.latitude != null && sub.latitude.isFinite() && sub.latitude in -90.0..90.0) sub.latitude else null
         val lng = if (sub.longitude != null && sub.longitude.isFinite() && sub.longitude in -180.0..180.0) sub.longitude else null
-        val radius = if (sub.locationRadiusMeters in 10..5000) sub.locationRadiusMeters else 50
+        val radius = if (sub.locationRadiusMeters in 1..5000) sub.locationRadiusMeters else 50
 
         return sub.copy(
             id = sub.id,
@@ -311,7 +311,7 @@ object ExportImportUtils {
         val isActive = entry.isActive || (endDate.isBlank() || endDate >= DateUtils.todayIso())
         val lat = if (entry.latitude != null && entry.latitude.isFinite() && entry.latitude in -90.0..90.0) entry.latitude else null
         val lng = if (entry.longitude != null && entry.longitude.isFinite() && entry.longitude in -180.0..180.0) entry.longitude else null
-        val radius = if (entry.locationRadiusMeters in 10..5000) entry.locationRadiusMeters else 50
+        val radius = if (entry.locationRadiusMeters in 1..5000) entry.locationRadiusMeters else 50
 
         val rawWinStart = entry.autoMarkWindowStart?.let { DateUtils.normalizeTime24(it, "") }?.ifBlank { null }
         val rawWinEnd = entry.autoMarkWindowEnd?.let { DateUtils.normalizeTime24(it, "") }?.ifBlank { null }
