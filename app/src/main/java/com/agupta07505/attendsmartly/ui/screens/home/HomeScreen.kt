@@ -45,6 +45,7 @@ import com.agupta07505.attendsmartly.ui.components.AttendanceProgressCard
 import com.agupta07505.attendsmartly.ui.components.CircleInfoButton
 import com.agupta07505.attendsmartly.ui.components.ClassCard
 import com.agupta07505.attendsmartly.ui.components.ExpandableInfoCallout
+import com.agupta07505.attendsmartly.ui.components.FloatingNavMetrics
 import com.agupta07505.attendsmartly.ui.components.RescheduleClassDialog
 import com.agupta07505.attendsmartly.ui.theme.StatusEventAttended
 import com.agupta07505.attendsmartly.util.DateUtils
@@ -167,7 +168,12 @@ fun HomeScreen(
         }
     }
 
+    val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+
     Scaffold(
+        contentWindowInsets = ScaffoldDefaults.contentWindowInsets.only(
+            WindowInsetsSides.Top + WindowInsetsSides.Horizontal
+        ),
         topBar = {
             TopAppBar(
                 title = {
@@ -200,9 +206,21 @@ fun HomeScreen(
                 }
             )
         },
-        snackbarHost = { SnackbarHost(snackbarHostState) },
+        snackbarHost = {
+            SnackbarHost(
+                hostState = snackbarHostState,
+                modifier = Modifier
+                    .navigationBarsPadding()
+                    .padding(bottom = FloatingNavMetrics.ContentBottomClearance)
+            )
+        },
         floatingActionButton = {
-            Column(horizontalAlignment = Alignment.End) {
+            Column(
+                horizontalAlignment = Alignment.End,
+                modifier = Modifier
+                    .navigationBarsPadding()
+                    .padding(bottom = FloatingNavMetrics.FabBottomOffset)
+            ) {
                 if (showFabMenu) {
                     Column(
                         modifier = Modifier.padding(bottom = 12.dp),
@@ -380,7 +398,7 @@ fun HomeScreen(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(horizontal = 16.dp),
-                contentPadding = PaddingValues(bottom = 80.dp),
+                contentPadding = PaddingValues(bottom = navBarBottom + FloatingNavMetrics.ContentBottomClearance + 12.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
                 // Out of semester banner

@@ -100,7 +100,12 @@ fun DetailedReportScreen(
             }
     }
 
+    val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+
     Scaffold(
+        contentWindowInsets = ScaffoldDefaults.contentWindowInsets.only(
+            WindowInsetsSides.Top + WindowInsetsSides.Horizontal
+        ),
         topBar = {
             TopAppBar(
                 title = { Text("Detailed Report", fontWeight = FontWeight.Bold) },
@@ -199,7 +204,7 @@ fun DetailedReportScreen(
                         .fillMaxSize()
                         .padding(horizontal = 16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
-                    contentPadding = PaddingValues(top = 8.dp, bottom = 32.dp)
+                    contentPadding = PaddingValues(top = 8.dp, bottom = navBarBottom + 16.dp)
                 ) {
                     itemsIndexed(
                         items = visibleReports,

@@ -37,6 +37,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.agupta07505.attendsmartly.data.local.entity.TimetableEntryEntity
 import com.agupta07505.attendsmartly.domain.model.TimetableWithSubject
+import com.agupta07505.attendsmartly.ui.components.FloatingNavMetrics
 import com.agupta07505.attendsmartly.util.DateUtils
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -88,7 +89,12 @@ fun TimetableScreen(
         7 to "Sun"
     )
 
+    val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+
     Scaffold(
+        contentWindowInsets = ScaffoldDefaults.contentWindowInsets.only(
+            WindowInsetsSides.Top + WindowInsetsSides.Horizontal
+        ),
         topBar = {
             TopAppBar(
                 title = { Text("Weekly Timetable", fontWeight = FontWeight.Bold) },
@@ -105,7 +111,10 @@ fun TimetableScreen(
         floatingActionButton = {
             Column(
                 horizontalAlignment = Alignment.End,
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier
+                    .navigationBarsPadding()
+                    .padding(bottom = FloatingNavMetrics.FabBottomOffset)
             ) {
                 if (isFabMenuExpanded) {
                     // Option 1: Add Class Manually
@@ -284,9 +293,9 @@ fun TimetableScreen(
                 LazyColumn(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(16.dp),
+                        .padding(horizontal = 16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
-                    contentPadding = PaddingValues(bottom = 80.dp)
+                    contentPadding = PaddingValues(top = 16.dp, bottom = navBarBottom + FloatingNavMetrics.ContentBottomClearance + 12.dp)
                 ) {
                     item {
                         Card(

@@ -223,6 +223,9 @@ fun SettingsScreen(
     }
 
     Scaffold(
+        contentWindowInsets = ScaffoldDefaults.contentWindowInsets.only(
+            WindowInsetsSides.Top + WindowInsetsSides.Horizontal
+        ),
         topBar = {
             TopAppBar(
                 title = {
@@ -381,7 +384,11 @@ fun SettingsScreen(
                             )
                         }
 
-                        Spacer(modifier = Modifier.height(16.dp))
+                        Spacer(
+                            modifier = Modifier
+                                .navigationBarsPadding()
+                                .height(12.dp)
+                        )
                     }
                 }
             } else {
@@ -2194,7 +2201,11 @@ fun SettingsScreen(
                             }
                         }
 
-                        Spacer(modifier = Modifier.height(24.dp))
+                        Spacer(
+                            modifier = Modifier
+                                .navigationBarsPadding()
+                                .height(12.dp)
+                        )
                     }
                 }
             }

@@ -83,7 +83,12 @@ fun SubjectDetailScreen(
         exportCsvLauncher.launch("AttendSmartly_${safeName}_${DateUtils.todayIso()}.csv")
     }
 
+    val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+
     Scaffold(
+        contentWindowInsets = ScaffoldDefaults.contentWindowInsets.only(
+            WindowInsetsSides.Top + WindowInsetsSides.Horizontal
+        ),
         topBar = {
             TopAppBar(
                 title = { Text(subject?.name ?: "Subject Details", fontWeight = FontWeight.Bold) },
@@ -128,7 +133,7 @@ fun SubjectDetailScreen(
                     .padding(innerPadding)
                     .padding(horizontal = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
-                contentPadding = PaddingValues(bottom = 32.dp)
+                contentPadding = PaddingValues(bottom = navBarBottom + 16.dp)
             ) {
                 // Header Stats Card with Donut Chart
                 item {

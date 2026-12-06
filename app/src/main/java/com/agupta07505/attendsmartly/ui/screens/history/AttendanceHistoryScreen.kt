@@ -47,7 +47,12 @@ fun AttendanceHistoryScreen(
 
     var activeEditingRecord by remember { mutableStateOf<HistoryRecord?>(null) }
 
+    val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+
     Scaffold(
+        contentWindowInsets = ScaffoldDefaults.contentWindowInsets.only(
+            WindowInsetsSides.Top + WindowInsetsSides.Horizontal
+        ),
         topBar = {
             TopAppBar(
                 title = { Text("Attendance History", fontWeight = FontWeight.Bold) },
@@ -149,7 +154,7 @@ fun AttendanceHistoryScreen(
                         .fillMaxSize()
                         .padding(horizontal = 16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
-                    contentPadding = PaddingValues(bottom = 32.dp)
+                    contentPadding = PaddingValues(bottom = navBarBottom + 16.dp)
                 ) {
                     itemsIndexed(
                         items = records,

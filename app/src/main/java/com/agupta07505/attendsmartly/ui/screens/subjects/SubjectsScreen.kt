@@ -31,6 +31,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.agupta07505.attendsmartly.data.local.entity.SubjectEntity
+import com.agupta07505.attendsmartly.ui.components.FloatingNavMetrics
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -47,7 +48,12 @@ fun SubjectsScreen(
     var editingSubject by remember { mutableStateOf<SubjectEntity?>(null) }
     var subjectToDelete by remember { mutableStateOf<SubjectEntity?>(null) }
 
+    val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+
     Scaffold(
+        contentWindowInsets = ScaffoldDefaults.contentWindowInsets.only(
+            WindowInsetsSides.Top + WindowInsetsSides.Horizontal
+        ),
         topBar = {
             TopAppBar(
                 title = { Text("Subjects", fontWeight = FontWeight.Bold) },
@@ -74,7 +80,10 @@ fun SubjectsScreen(
                 onClick = { showAddSubjectDialog = true },
                 containerColor = MaterialTheme.colorScheme.primary,
                 contentColor = MaterialTheme.colorScheme.onPrimary,
-                modifier = Modifier.testTag("subjects_fab_add")
+                modifier = Modifier
+                    .navigationBarsPadding()
+                    .padding(bottom = FloatingNavMetrics.FabBottomOffset)
+                    .testTag("subjects_fab_add")
             ) {
                 Icon(Icons.Default.Add, contentDescription = "Add Subject")
             }
@@ -157,7 +166,7 @@ fun SubjectsScreen(
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
-                    contentPadding = PaddingValues(bottom = 80.dp)
+                    contentPadding = PaddingValues(bottom = navBarBottom + FloatingNavMetrics.ContentBottomClearance + 12.dp)
                 ) {
                     itemsIndexed(subjectsWithSummary, key = { index, item -> "${item.subject.id}_$index" }) { _, item ->
                         val subject = item.subject

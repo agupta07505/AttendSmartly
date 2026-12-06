@@ -7,21 +7,30 @@
 
 package com.agupta07505.attendsmartly.ui.navigation
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.*
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.testTag
-import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavHostController
 import androidx.navigation.NavType
 import androidx.navigation.compose.*
 import androidx.navigation.navArgument
 import com.agupta07505.attendsmartly.data.preferences.UserPreferences
+import com.agupta07505.attendsmartly.ui.components.FloatingBottomNavBar
 import com.agupta07505.attendsmartly.ui.screens.analytics.AnalyticsScreen
 import com.agupta07505.attendsmartly.ui.screens.analytics.AnalyticsViewModel
 import com.agupta07505.attendsmartly.ui.screens.analytics.DetailedReportScreen
@@ -51,6 +60,7 @@ fun NavGraph(
 
     val showBottomBar = currentRoute in Screen.bottomNavItems.map { it.route }
     val initialRoute = remember { if (!userPreferences.onboardingCompleted) Screen.Onboarding.route else Screen.Home.route }
+    val tabOrder = remember { Screen.bottomNavItems.mapIndexed { index, screen -> screen.route to index }.toMap() }
 
     fun navigateToTab(route: String) {
         if (currentRoute != route) {
@@ -64,37 +74,81 @@ fun NavGraph(
         }
     }
 
-    Scaffold(
-        contentWindowInsets = WindowInsets(0, 0, 0, 0),
-        bottomBar = {
-            if (showBottomBar) {
-                NavigationBar {
-                    Screen.bottomNavItems.forEach { screen ->
-                        val selected = currentRoute == screen.route
-                        NavigationBarItem(
-                            selected = selected,
-                            onClick = {
-                                navigateToTab(screen.route)
-                            },
-                            icon = {
-                                screen.icon?.let { Icon(it, contentDescription = screen.title) }
-                            },
-                            label = { Text(screen.title) },
-                            modifier = Modifier.testTag("nav_item_${screen.route}")
-                        )
-                    }
-                }
-            }
-        }
-    ) { innerPadding ->
+    Box(modifier = Modifier.fillMaxSize()) {
         NavHost(
             navController = navController,
             startDestination = initialRoute,
-            modifier = Modifier.padding(bottom = innerPadding.calculateBottomPadding()),
-            enterTransition = { fadeIn(animationSpec = tween(150)) },
-            exitTransition = { fadeOut(animationSpec = tween(150)) },
-            popEnterTransition = { fadeIn(animationSpec = tween(150)) },
-            popExitTransition = { fadeOut(animationSpec = tween(150)) }
+            modifier = Modifier.fillMaxSize(),
+            enterTransition = {
+                val fromTab = tabOrder[initialState.destination.route]
+                val toTab = tabOrder[targetState.destination.route]
+                if (fromTab != null && toTab != null) {
+                    val dir = if (toTab >= fromTab) 1 else -1
+                    slideInHorizontally(
+                        animationSpec = tween(280, easing = FastOutSlowInEasing),
+                        initialOffsetX = { fullWidth -> (fullWidth / 5) * dir }
+                    ) + fadeIn(animationSpec = tween(240)) + scaleIn(
+                        initialScale = 0.96f,
+                        animationSpec = tween(280)
+                    )
+                } else {
+                    slideInHorizontally(
+                        animationSpec = tween(280, easing = FastOutSlowInEasing),
+                        initialOffsetX = { fullWidth -> fullWidth / 4 }
+                    ) + fadeIn(animationSpec = tween(240))
+                }
+            },
+            exitTransition = {
+                val fromTab = tabOrder[initialState.destination.route]
+                val toTab = tabOrder[targetState.destination.route]
+                if (fromTab != null && toTab != null) {
+                    val dir = if (toTab >= fromTab) -1 else 1
+                    slideOutHorizontally(
+                        animationSpec = tween(240, easing = FastOutSlowInEasing),
+                        targetOffsetX = { fullWidth -> (fullWidth / 6) * dir }
+                    ) + fadeOut(animationSpec = tween(180)) + scaleOut(
+                        targetScale = 0.97f,
+                        animationSpec = tween(240)
+                    )
+                } else {
+                    slideOutHorizontally(
+                        animationSpec = tween(240),
+                        targetOffsetX = { fullWidth -> -fullWidth / 8 }
+                    ) + fadeOut(animationSpec = tween(180))
+                }
+            },
+            popEnterTransition = {
+                val fromTab = tabOrder[initialState.destination.route]
+                val toTab = tabOrder[targetState.destination.route]
+                if (fromTab != null && toTab != null) {
+                    val dir = if (toTab >= fromTab) 1 else -1
+                    slideInHorizontally(
+                        animationSpec = tween(280, easing = FastOutSlowInEasing),
+                        initialOffsetX = { fullWidth -> (fullWidth / 5) * dir }
+                    ) + fadeIn(animationSpec = tween(240))
+                } else {
+                    slideInHorizontally(
+                        animationSpec = tween(260, easing = FastOutSlowInEasing),
+                        initialOffsetX = { fullWidth -> -fullWidth / 8 }
+                    ) + fadeIn(animationSpec = tween(220))
+                }
+            },
+            popExitTransition = {
+                val fromTab = tabOrder[initialState.destination.route]
+                val toTab = tabOrder[targetState.destination.route]
+                if (fromTab != null && toTab != null) {
+                    val dir = if (toTab >= fromTab) -1 else 1
+                    slideOutHorizontally(
+                        animationSpec = tween(240),
+                        targetOffsetX = { fullWidth -> (fullWidth / 6) * dir }
+                    ) + fadeOut(animationSpec = tween(180))
+                } else {
+                    slideOutHorizontally(
+                        animationSpec = tween(260, easing = FastOutSlowInEasing),
+                        targetOffsetX = { fullWidth -> fullWidth / 4 }
+                    ) + fadeOut(animationSpec = tween(200))
+                }
+            }
         ) {
             composable(Screen.Onboarding.route) {
                 OnboardingScreen(
@@ -232,6 +286,25 @@ fun NavGraph(
                     onNavigateBack = { navController.popBackStack() }
                 )
             }
+        }
+
+        AnimatedVisibility(
+            visible = showBottomBar,
+            modifier = Modifier.align(Alignment.BottomCenter),
+            enter = slideInVertically(
+                animationSpec = spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMediumLow),
+                initialOffsetY = { it + it / 2 }
+            ) + fadeIn(animationSpec = tween(220)),
+            exit = slideOutVertically(
+                animationSpec = tween(180),
+                targetOffsetY = { it + it / 2 }
+            ) + fadeOut(animationSpec = tween(150))
+        ) {
+            FloatingBottomNavBar(
+                items = Screen.bottomNavItems,
+                currentRoute = currentRoute,
+                onSelectRoute = { navigateToTab(it) }
+            )
         }
     }
 }

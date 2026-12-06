@@ -34,6 +34,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.agupta07505.attendsmartly.ui.components.AttendanceDonutChart
 import com.agupta07505.attendsmartly.ui.components.AttendanceProgressCard
+import com.agupta07505.attendsmartly.ui.components.FloatingNavMetrics
 import com.agupta07505.attendsmartly.util.DateUtils
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -58,7 +59,12 @@ fun AnalyticsScreen(
         }
     }
 
+    val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+
     Scaffold(
+        contentWindowInsets = ScaffoldDefaults.contentWindowInsets.only(
+            WindowInsetsSides.Top + WindowInsetsSides.Horizontal
+        ),
         topBar = {
             TopAppBar(
                 title = { Text("Attendance Analytics", fontWeight = FontWeight.Bold) },
@@ -90,7 +96,7 @@ fun AnalyticsScreen(
                 .padding(innerPadding)
                 .padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
-            contentPadding = PaddingValues(bottom = 32.dp)
+            contentPadding = PaddingValues(bottom = navBarBottom + FloatingNavMetrics.ContentBottomClearance)
         ) {
             // Overall Card
             item {
